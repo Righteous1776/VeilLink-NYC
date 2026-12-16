@@ -329,3 +329,24 @@ do{
     precondition(V15BoroughSourceKey([a,b]) == V15BoroughSourceKey([a,b]))
 }
 print("V15 COARSE exact coverage memoization, ordered borough source identity and dedup PASS")
+
+
+// Complete visible terrain requires matching per-cell revision and the
+// sidecar receipt, but authenticated empty chunks allocate nothing.
+do{
+    let id=V8CellID(x:3,z:-4)
+    let empty=V8LineChunk(id:.init(x:4,z:-4),vertices:[])
+    let mesh=V8LineChunk(id:id,vertices:Array(repeating:SIMD4<Float>.zero,count:3),revision:"v1")
+    let descriptor=V11MaterialDescriptor(family:"standard",baseRGB:0,legacyRGB:0,emissiveRGB:0,
+        roughness:0.5,metalness:0,opacity:1,alphaTest:0,emissiveIntensity:0,side:0,
+        transparent:false,nodeColor:false,nodeEmission:false,textureReferenced:false,parameters:[:])
+    let shaded=V8LineChunk(id:id,vertices:mesh.vertices,materialIDs:[0],materialTable:[descriptor],
+        attributes:Data(repeating:0,count:36),revision:"v2",materialRevision:"table")
+    precondition(V15TerrainUploadGate.ready([empty],installed:[:],materialReady:[]))
+    precondition(!V15TerrainUploadGate.ready([mesh,empty],installed:[:],materialReady:[]))
+    precondition(V15TerrainUploadGate.ready([mesh,empty],installed:[id:"v1"],materialReady:[]))
+    precondition(!V15TerrainUploadGate.ready([shaded],installed:[id:"v1"],materialReady:[id]))
+    precondition(!V15TerrainUploadGate.ready([shaded],installed:[id:"v2"],materialReady:[]))
+    precondition(V15TerrainUploadGate.ready([shaded,empty],installed:[id:"v2"],materialReady:[id]))
+}
+print("V15 TERRAIN exact geometry and material receipt gate PASS")

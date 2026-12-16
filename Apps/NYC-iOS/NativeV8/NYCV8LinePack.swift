@@ -1087,3 +1087,18 @@ enum V15BoroughSourceAssembly {
         return records
     }
 }
+
+
+/// Candidate terrain publishes only complete selected cells. A decoded
+/// chunk without a matching installed geometry/material receipt must not
+/// enter the draw encoder. An authenticated empty cell needs no GPU buffer.
+enum V15TerrainUploadGate {
+    static func ready(_ chunks:[V8LineChunk],installed:[V8CellID:String],
+                      materialReady:Set<V8CellID>)->Bool{
+        chunks.allSatisfy{chunk in
+            if chunk.vertices.isEmpty{return true}
+            guard installed[chunk.id]==chunk.revision else{return false}
+            return chunk.attributes.isEmpty || chunk.materialIDs.isEmpty || materialReady.contains(chunk.id)
+        }
+    }
+}

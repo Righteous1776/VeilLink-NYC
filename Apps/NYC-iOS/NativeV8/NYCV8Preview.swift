@@ -3549,7 +3549,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     dynamicVehicleSlot.close();dynamicVehicleRoot=nil;dynamicVehicleLibrary=nil;dropDynamicVehicle();trafficTaxi=nil;trafficBus=nil;trafficSedan=nil;trafficSUV=nil;roadFleetRenderers.removeAll()
                     parkingRenderLane.close()
                     lineStore=nil;staticStore=nil;sceneryStore=nil;streetStore=nil;skylineStore=nil
-                    boroughRenderer?.close();terrainRenderer=nil;boroughRenderer=nil;treeRenderer=nil;personRenderer=nil;actorRenderer=nil;sedanPilot=nil;mobilityPilot=nil;furnitureRenderer=nil;streetLights=nil
+                    boroughRenderer?.close();terrainRenderer?.close();terrainRenderer=nil;boroughRenderer=nil;treeRenderer=nil;personRenderer=nil;actorRenderer=nil;sedanPilot=nil;mobilityPilot=nil;furnitureRenderer=nil;streetLights=nil
                     massingMailbox.close();meshUploadMailbox.close()
                     massBuffer=nil;skylineBuffer=nil;streetBuffers.removeAll();sceneryBuffers.removeAll();staticBuffers.removeAll()
                     staticAttributeBuffers.removeAll();sceneryAttributeBuffers.removeAll();staticMaterials.clear();sceneryMaterials.clear()
@@ -4196,7 +4196,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         streetMaterials?.reconcile(pressure:pressureLevel,now:now,ledger:model.journal.resources,journal:model.journal,active:frame.interior==nil)
         if let indoor=frame.interior{
             // Exterior prepared generations cannot become an indoor publication.
-            _ = massingMailbox.take();_ = meshUploadMailbox.take()
+            _ = massingMailbox.take();_ = meshUploadMailbox.take();terrainRenderer?.suspendCandidate()
             massingContinuityWindow.reset();massingPublishedEpoch=nil
             furnitureRenderer?.suspendAuthored(now:now)
             submitted=drawInterior(indoor,frame:frame,pass:pass,drawable:drawable,command:command,device:device,depth:depth,epoch:frameEpoch,now:now,pressure:pressureLevel,thermal:thermal,cadence:cadence)
@@ -4615,7 +4615,15 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.storeAction = .store
         pass.depthAttachment.clearDepth=1
-        let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel,frameSlot:scene.slot,reserveGPU:reserveAllocation,epoch:separateSimulation ? frameEpoch:nil,readHints:farReadHints)
+        let publishCoarseResidency={self.model.journal.resources.updateTrackedGPUResident(self.trackedStreamResources())}
+        let terrainPrepared = !separateSimulation || (terrainRenderer?.prepareCandidate(device:device,params:params,pressure:pressureLevel,epoch:frameEpoch,readHints:farReadHints,reserveGPU:reserveAllocation,publish:publishCoarseResidency) ?? false)
+        let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel,frameSlot:scene.slot,reserveGPU:reserveAllocation,epoch:separateSimulation ? frameEpoch:nil,readHints:farReadHints,publish:publishCoarseResidency)
+        if !terrainPrepared{
+            if let failure=terrainRenderer?.openFailure{fatal(failure);return}
+            if allocationDeferred || terrainRenderer?.uploadPending != true{deferResourceFrame(now:now,urgent:!allocationDeferred);return}
+            startupBlocked("waiting exact outer terrain upload")
+            model.frameGovernor.skipRetryTick();return
+        }
         if boroughRenderer?.sourcePending==true{
             startupBlocked("waiting exact borough source")
             model.frameGovernor.skipRetryTick();return
@@ -4910,7 +4918,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 meshDraws+=1;streetTriangles+=frontage.triangles
             }
         }else{marketFrontageCache.clear()}
-        let terrainTriangles=terrainRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel,staticPipeline:staticPipeline,attributePipeline:attributePipeline,materialPipeline:materialPipeline,reserveGPU:reserveAllocation,readHints:farReadHints) ?? 0
+        let terrainTriangles=terrainRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel,staticPipeline:staticPipeline,attributePipeline:attributePipeline,materialPipeline:materialPipeline,reserveGPU:reserveAllocation,readHints:farReadHints,candidate:separateSimulation) ?? 0
         encoder.setRenderPipelineState(staticPipeline)
         // Original harbor plane at y=-2.2; draw only observer-local portion.
         // Source-scale analytic waves; no shoreline geometry or physics change.

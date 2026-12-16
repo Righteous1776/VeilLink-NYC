@@ -122,7 +122,7 @@ final class V8BoroughRenderer {
         command.commit()
     }
     func prepare(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,frameSlot:Int,reserveGPU:((Int)->(() -> Void)?)?=nil,
-                 epoch:UInt64?=nil,readHints:V15StreamReadHints = .init())->Draw? {
+                 epoch:UInt64?=nil,readHints:V15StreamReadHints = .init(),publish:(()->Void)?=nil)->Draw? {
         sourcePending=false
         func allocate(_ bytes:Int,_ make:()->MTLBuffer?)->MTLBuffer?{
             let finish:(() -> Void)?
@@ -161,6 +161,7 @@ final class V8BoroughRenderer {
                     buffer=reply.buffer;count=reply.count;previous=reply.key;sourceEpoch=epoch
                     // Keep the reservation until the render owner has
                     // published this buffer into the current generation.
+                    publish?()
                     withExtendedLifetime(reply.reservation){}
                 }
             }
