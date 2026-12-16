@@ -126,6 +126,13 @@ final class V15RegionalJointOwner {
     // live player through this candidate world.
     struct ObserverSeed {
         let x,z:Double
+        var supportReference:Double?=nil
+        var preferredLayer:UInt32=0
+    }
+    typealias Semantics=V15RegionalFoundationVisual.SemanticCatalog
+    struct Support:Equatable{
+        let height:Double
+        let layer,ordinal:UInt32
     }
     struct Observer:Equatable {
         let x,z,vx,vz,groundY,distance:Double
@@ -134,6 +141,13 @@ final class V15RegionalJointOwner {
         let blocked:UInt32
     }
     private let observerEnabled:Bool
+    private let observerSeed:ObserverSeed?
+    private let semantics:Semantics?
+    private let allowedSupport:UInt32
+    private var supportChoice:NYCSupportChoice?
+    var observerSupport:Support?{
+        supportChoice.map{.init(height:$0.height,layer:$0.layer,ordinal:$0.ordinal)}
+    }
     private let bridge=V8PhysicsBridge()
     private let catalog:Catalog
     private let device:MTLDevice
@@ -182,9 +196,18 @@ final class V15RegionalJointOwner {
     var pendingRequest:Request?{pending}
 
     init(catalog:Catalog,device:MTLDevice,epoch:UInt64,budget:UInt64,
-        observer:ObserverSeed?=nil)throws{
+        observer:ObserverSeed?=nil,semantics:Semantics?=nil,allowedSupport:UInt32=3)throws{
         guard epoch>0,budget>0,budget<=Self.maximumBudget else{throw Failure.budget}
+        let semanticBytes=semantics?.residentReservation ?? 0
+        guard semanticBytes>=0,UInt64(semanticBytes)<budget,
+              allowedSupport>0,allowedSupport&~UInt32(7)==0 else{throw Failure.budget}
         if let observer{
+            if semantics != nil{
+                guard let reference=observer.supportReference,reference.isFinite,abs(reference)<=10000,
+                      [UInt32(0),1,2,4].contains(observer.preferredLayer),
+                      observer.preferredLayer==0 || allowedSupport&observer.preferredLayer != 0
+                else{throw Failure.identity}
+            }else if observer.supportReference != nil{throw Failure.identity}
             guard let cells=Self.observerFootprint(x:observer.x,z:observer.z),
                   cells.isDisjoint(with:catalog.primaryKeys) else{throw Failure.identity}
         }
@@ -192,7 +215,8 @@ final class V15RegionalJointOwner {
         if let observer,nyc_world_restore_observer(world,observer.x,observer.z)==0{
             nyc_world_destroy(world);throw Failure.native
         }
-        observerEnabled=observer != nil
+        observerEnabled=observer != nil;observerSeed=observer
+        self.semantics=semantics;self.allowedSupport=allowedSupport
         self.world=world;self.catalog=catalog;self.device=device
         self.epoch=epoch;self.budget=budget
     }
@@ -238,16 +262,18 @@ final class V15RegionalJointOwner {
     /// The old CPU payload is charged by existing catalog preparation;
     /// old native allocations and old GPU residency remain charged.
     private static func prepare(_ request:Request,previous:Visual?,oldNative:UInt64,oldGPU:UInt64,
-        oldCells:[GPUCell],catalog:Catalog,device:MTLDevice,budget:UInt64)throws->Prepared{
+        oldCells:[GPUCell],catalog:Catalog,device:MTLDevice,budget:UInt64,
+        semantics:Semantics?)throws->Prepared{
         guard budget>0,budget<=maximumBudget else{throw Failure.budget}
         var oldCharge=oldNative
         try charge(oldGPU,to:&oldCharge,limit:budget)
         // Reserve old GPU/native allocations before any new CPU decode.
         // The catalog separately charges the old immutable CPU generation.
         let cpuLimit=Int(budget-oldCharge)
-        guard cpuLimit>0 else{throw Failure.budget}
-        let visual=try catalog.prepareConnected(keys:request.keys,previous:previous,budget:cpuLimit)
-        let contact=try catalog.prepareContactCandidates(visual,budget:cpuLimit)
+        let semanticBytes=semantics?.residentReservation ?? 0
+        guard semanticBytes>=0,cpuLimit>semanticBytes else{throw Failure.budget}
+        let visual=try catalog.prepareConnected(keys:request.keys,previous:previous,budget:cpuLimit-semanticBytes)
+        let contact=try catalog.prepareContactCandidates(visual,semantics:semantics,budget:cpuLimit)
         let native=try V15RegionalNativeStage.prepare(catalog:catalog,visual:visual,contact:contact,
             budget:budget,existingNativeBytes:oldCharge)
         let nativeReceipts=Dictionary(uniqueKeysWithValues:native.originalReceipts.map{($0.key,$0)})
@@ -330,7 +356,7 @@ final class V15RegionalJointOwner {
               cells.reduce(UInt64(0),{$0+$1.bytes})==gpuBytes else{throw Failure.identity}
         let combined=sha(Data(cells.map(\.visualSHA256).joined(separator:"\n").utf8))
         return Prepared(request:request,payload:.init(visual:visual,native:native,cells:cells,
-            cpuBytes:UInt64(visual.visual.retainedBytes),gpuBytes:gpuBytes,
+            cpuBytes:UInt64(visual.visual.retainedBytes+contact.semanticResidentBytes),gpuBytes:gpuBytes,
             peakBytes:peak,reusedGPUBytes:reusedGPUBytes,identity:combined))
     }
     // Synchronous exclusive-owner candidate entry; production worker
@@ -340,7 +366,7 @@ final class V15RegionalJointOwner {
         guard prepared==nil,work==nil else{throw Failure.busy}
         let value=try Self.prepare(demand.request,previous:previous,
             oldNative:snapshot?.nativeBytes ?? 0,oldGPU:snapshot?.gpuBytes ?? 0,
-            oldCells:liveCells,catalog:catalog,device:device,budget:budget)
+            oldCells:liveCells,catalog:catalog,device:device,budget:budget,semantics:semantics)
         prepared=value
         return value
     }
@@ -352,12 +378,12 @@ final class V15RegionalJointOwner {
         let flight=WorkFlight(demand.request)
         let request=demand.request,prior=previous,oldCells=liveCells
         let oldNative=snapshot?.nativeBytes ?? 0,oldGPU=snapshot?.gpuBytes ?? 0
-        let catalog=self.catalog,device=self.device,budget=self.budget
+        let catalog=self.catalog,device=self.device,budget=self.budget,semantics=self.semantics
         work=flight
         workQueue.async{
             let result=Result{
                 try Self.prepare(request,previous:prior,oldNative:oldNative,oldGPU:oldGPU,
-                    oldCells:oldCells,catalog:catalog,device:device,budget:budget)
+                    oldCells:oldCells,catalog:catalog,device:device,budget:budget,semantics:semantics)
             }
             flight.finish(result)
         }
@@ -411,6 +437,7 @@ final class V15RegionalJointOwner {
         let incoming=newKeys.subtracting(oldKeys).union(replacements)
         let retiring=oldKeys.subtracting(newKeys).union(replacements)
         var protectedOccupancy=occupied
+        var seededSupport=supportChoice
         if observerEnabled{
             let position=nyc_world_stats(world)
             guard let footprint=Self.observerFootprint(x:position.x,z:position.z),
@@ -420,7 +447,14 @@ final class V15RegionalJointOwner {
             if !oldKeys.isEmpty{
                 guard footprint.isSubset(of:oldKeys) else{throw Failure.native}
                 protectedOccupancy.formUnion(footprint)
+            }else if semantics != nil{
+                guard let seed=observerSeed,let reference=seed.supportReference,
+                      let support=payload.native.seedSupport(x:position.x,z:position.z,
+                          reference:reference,allowed:allowedSupport,preferred:seed.preferredLayer)
+                else{throw Failure.native}
+                seededSupport=support
             }
+            if semantics != nil,seededSupport==nil{throw Failure.native}
         }
         guard incoming.union(retiring).isDisjoint(with:protectedOccupancy) else{throw Failure.occupied}
         guard incoming.isEmpty || payload.native.validates(incoming) else{throw Failure.native}
@@ -453,7 +487,7 @@ final class V15RegionalJointOwner {
         }
         // No fallible operations after native commit. No world step
         // occurs between the native transaction and the visual swap.
-        liveCells=payload.cells
+        liveCells=payload.cells;supportChoice=seededSupport
         snapshot=next;previous=payload.visual;generation=next.generation
         value.discard();prepared=nil
         pending=nil;commits+=1
@@ -535,11 +569,17 @@ final class V15RegionalJointOwner {
         let result=nyc_world_probe_walk(world,x,z)
         return result.ready != 0 && result.groundY.isFinite ? result.groundY:nil
     }
+    /// Read-only exact layered census for the currently published cells.
+    func supportLayers(x:Double,z:Double)->NYCSupportLayers?{
+        guard semantics != nil,!stopped,!suspended,snapshot?.epoch==epoch else{return nil}
+        var result=NYCSupportLayers()
+        return nyc_world_support_layers(world,x,z,&result) != 0 ? result:nil
+    }
     var observer:Observer?{
         guard observerEnabled,!stopped else{return nil}
         let position=nyc_world_stats(world),walk=nyc_world_walk_stats(world)
         return .init(x:position.x,z:position.z,vx:position.vx,vz:position.vz,
-            groundY:walk.groundY,distance:walk.distance,tick:position.tick,
+            groundY:supportChoice?.height ?? walk.groundY,distance:walk.distance,tick:position.tick,
             ready:walk.ready != 0,blocked:walk.blocked)
     }
     /// Real fixed-step native walking. A missing current footprint
@@ -550,7 +590,11 @@ final class V15RegionalJointOwner {
               seconds>0,seconds<=0.1,let before=observer,
               let footprint=Self.observerFootprint(x:before.x,z:before.z),
               footprint.isSubset(of:snapshot.keys) else{return nil}
-        nyc_world_walk_step(world,x,z,seconds)
+        if semantics != nil{
+            guard var support=supportChoice,
+                  nyc_world_walk_step_layered(world,x,z,seconds,allowedSupport,&support) != 0 else{return nil}
+            supportChoice=support
+        }else{nyc_world_walk_step(world,x,z,seconds)}
         guard let after=observer,
               let final=Self.observerFootprint(x:after.x,z:after.z),
               final.isSubset(of:snapshot.keys) else{
@@ -569,7 +613,7 @@ final class V15RegionalJointOwner {
         stopped=true;suspended=true;pending=nil
         prepared?.discard();prepared=nil
         bridge.resetAfterWorldRestore()
-        snapshot=nil;previous=nil;liveCells.removeAll()
+        snapshot=nil;previous=nil;supportChoice=nil;liveCells.removeAll()
         return true
     }
 }

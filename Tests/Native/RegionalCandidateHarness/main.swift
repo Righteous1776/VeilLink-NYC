@@ -357,6 +357,7 @@ print("V15_REGIONAL_CONTACT_BATCH PASS cells=\(contactBatch.cells.count) terrain
 
 // Real Swift-to-C++ staging is a separately compiled retained V2 job.
 #if V15_NATIVE_STAGE_HARNESS
+var layeredWalkSeed:(x:Double,z:Double,dx:Double,dz:Double,height:Double)?
 do{
     let limit:UInt64=128*1024*1024
     check(transportSizes==expectedPredictive,"real native-stage job requires retained V2")
@@ -514,7 +515,8 @@ do{
         }
         return nil
     }
-    guard let route=corridor() else{throw Failure.coverage}
+    guard let route=corridor(),let seedHeight=owner.probeWalk(x:route.x,z:route.z) else{throw Failure.coverage}
+    layeredWalkSeed=(route.x,route.z,route.dx,route.dz,seedHeight)
     check(owner.stop() && owner.snapshot==nil && owner.acquireFrame()==nil,"joint teardown")
     let walkOwner=try V15RegionalJointOwner(catalog:catalog,device:device,epoch:20,budget:limit,
         observer:.init(x:route.x,z:route.z))
@@ -643,6 +645,90 @@ if args.count==7{
         semantics:semantics,budget:cap)
     check(repeated.cells.map{$0.platform?.positions}==joint.cells.map{$0.platform?.positions} &&
           repeated.reservedBytes>=joint.reservedBytes+joint.retainedBytes,"semantic joint retry and prior residency")
+    #if V15_NATIVE_STAGE_HARNESS
+    // Source-backed layered contact is now the actual joint native owner,
+    // rather than a separate census world. Preserve all authored pads,
+    // but choose an explicit base-only walking policy for this regression.
+    guard let device=MTLCreateSystemDefaultDevice(),let seed=layeredWalkSeed else{throw Failure.missing}
+    let limit=UInt64(cap)
+    let layered=try V15RegionalNativeStage.prepare(catalog:catalog,visual:merged,contact:joint,budget:limit)
+    check(layered.originalReceipts.reduce(0){$0+$1.triangles}==joint.totalCandidateTriangles &&
+          layered.originalReceipts.allSatisfy{$0.layered && $0.semanticRevision==semantics.revision},
+          "layered original source geometry retained")
+    let isolated=try V15RegionalJointOwner(catalog:catalog,device:device,epoch:30,budget:limit,
+        observer:.init(x:seed.x,z:seed.z,supportReference:seed.height+1000,preferredLayer:0),
+        semantics:semantics)
+    let invalid=try isolated.prepare(isolated.request(merged.keys)!)
+    reject("invalid authored seed cannot publish either world"){_=try isolated.commit(invalid,occupied:[])}
+    check(isolated.snapshot==nil && isolated.generation==0 && isolated.observer?.tick==0,
+          "seed rejection atomic")
+    check(isolated.stop(),"invalid seed isolated teardown")
+    let owner=try V15RegionalJointOwner(catalog:catalog,device:device,epoch:40,budget:limit,
+        observer:.init(x:seed.x,z:seed.z,supportReference:seed.height,preferredLayer:0),
+        semantics:semantics,allowedSupport:3)
+    let planner=V15RegionalDemandPlanner(available:Set(merged.keys),primary:catalog.primaryKeys,maximumCells:2)
+    let stream=V15RegionalStreamSession(owner:owner,planner:planner)
+    let walk=V15RegionalWalkSession(stream:stream)
+    var clock=1.0
+    let deadline=ProcessInfo.processInfo.systemUptime+30
+    while owner.snapshot==nil && ProcessInfo.processInfo.systemUptime<deadline{
+        _=walk.update(.init(x:0,z:0,seconds:1.0/60,now:clock));clock+=0.01
+        if owner.snapshot==nil{Thread.sleep(forTimeInterval:0.002)}
+    }
+    guard let published=owner.snapshot,let start=owner.observer,let initialSupport=owner.observerSupport
+    else{throw Failure.coverage}
+    check(published.cells.reduce(0){$0+$1.contact.padTriangles}==joint.platformTriangles &&
+          published.cells.reduce(0){$0+$1.contact.triangles}==joint.totalCandidateTriangles &&
+          published.cpuBytes>=UInt64(semantics.residentReservation) &&
+          published.totalResidentBytes<=limit,"layered native/visual publication and semantic charge")
+    check(initialSupport.layer==1 || initialSupport.layer==2,"explicit initial base support")
+    var padProbes=0
+    for cell in joint.cells{
+        guard let platform=cell.platform else{throw Failure.missing}
+        try platform.positions.withUnsafeBytes{raw in
+            func coord(_ at:Int)->Double{
+                Double(Float(bitPattern:UInt32(littleEndian:raw.loadUnaligned(fromByteOffset:at,as:UInt32.self))))
+            }
+            for i in 0..<platform.padTriangles{
+                let at=i*36
+                let x=(coord(at)+coord(at+12)+coord(at+24))/3
+                let z=(coord(at+8)+coord(at+20)+coord(at+32))/3
+                guard let layers=owner.supportLayers(x:x,z:z),layers.mask&4 != 0 else{throw Failure.coverage}
+                padProbes+=1
+            }
+        }
+    }
+    let renderer=try V15RegionalJointRenderer(device:device)
+    let frame=try renderer.submit(owner:owner)
+    frame.waitForDiagnostic()
+    let evidence=try renderer.finish(frame)
+    check(evidence.submitted.total==published.triangles && evidence.perCell.values.allSatisfy{$0>0},
+          "original visual draw with layered native ownership")
+    var last=start,reached=false
+    for _ in 0..<240{
+        guard let update=walk.update(.init(x:seed.dx,z:seed.dz,seconds:1.0/60,now:clock)),
+              let support=owner.observerSupport else{throw Failure.coverage}
+        clock+=1.0/60
+        let next=update.observer
+        check(support.layer==1 || support.layer==2,"no unintended platform admission")
+        check(abs(next.groundY-last.groundY)<=0.350001 && hypot(next.x-last.x,next.z-last.z)<=0.071,
+              "same integrator and continuous support")
+        last=next
+        if (last.x-seed.x)*seed.dx+(last.z-seed.z)*seed.dz>=3{reached=true;break}
+    }
+    check(reached && walk.metrics.crossedCells>=1 && last.tick>start.tick,"real layered seam walk")
+    let supportBefore=owner.observerSupport
+    check(stream.suspend(nextEpoch:41) && stream.resume(epoch:41),"layered lifecycle")
+    let resumeDeadline=ProcessInfo.processInfo.systemUptime+30
+    while owner.snapshot?.epoch != 41 && ProcessInfo.processInfo.systemUptime<resumeDeadline{
+        _=walk.update(.init(x:0,z:0,seconds:1.0/60,now:clock));clock+=0.01
+        if owner.snapshot?.epoch != 41{Thread.sleep(forTimeInterval:0.002)}
+    }
+    check(owner.snapshot?.epoch==41 && owner.observerSupport==supportBefore,
+          "shared source ordinal survives lifecycle without reseeding")
+    check(stream.stop(),"layered teardown")
+    print("V15_REGIONAL_LAYERED_JOINT_WALK PASS nativeTriangles=\(joint.totalCandidateTriangles) pads=\(joint.platformTriangles) padProbes=\(padProbes) distance=\(walk.metrics.distance) crossed=\(walk.metrics.crossedCells) visualTriangles=\(evidence.submitted.total) explicitBasePolicy=true defaultActivation=false")
+    #endif
     print("V15_REGIONAL_PLATFORM_BATCH PASS cells=\(joint.cells.count) terrain=\(joint.terrainTriangles) road=\(joint.roadContactTriangles) pad=\(joint.platformTriangles) candidate=\(joint.totalCandidateTriangles) semanticBytes=\(joint.semanticResidentBytes) retained=\(joint.retainedBytes) peak=\(joint.reservedBytes) padPrecedence=false defaultActivation=false")
 }
 

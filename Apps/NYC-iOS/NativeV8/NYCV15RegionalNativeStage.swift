@@ -17,7 +17,10 @@ final class V15RegionalNativeStage {
         let sourceSHA256:String
         let terrainTriangles,roadTriangles,groundObstacles,airObstacles:Int
         let nativeBytes:UInt64
-        var triangles:Int{terrainTriangles+roadTriangles}
+        let padTriangles:Int
+        let semanticRevision:String?
+        var triangles:Int{terrainTriangles+roadTriangles+padTriangles}
+        var layered:Bool{semanticRevision != nil}
     }
     private let world:OpaquePointer
     private(set) var resident:[Key:CellReceipt]
@@ -52,7 +55,7 @@ final class V15RegionalNativeStage {
     // allowed bin memberships, node/bin metadata plus transient Swift rows.
     // Native receipts subsequently charge actual vector capacities.
     private static func envelope(_ c:Catalog.ContactCell)throws->UInt64{
-        let n=c.terrain.triangles+c.road.contactTriangles
+        let n=c.terrain.triangles+c.road.contactTriangles+(c.platform?.padTriangles ?? 0)
         guard (1...131072).contains(n),c.obstacles.ground.count<=8000,
               c.obstacles.air.count<=8000 else{throw Invalid.extent}
         let rows=UInt64(n)*UInt64(MemoryLayout<NYCGroundTriangle>.stride)
@@ -74,7 +77,7 @@ final class V15RegionalNativeStage {
         func box(_ b:V15RegionalFoundationVisual.ObstacleBox){
             for v in [b.id,b.x.bitPattern,b.z.bitPattern,b.halfX.bitPattern,b.halfZ.bitPattern,b.yaw.bitPattern]{word(v)}
         }
-        str("NYC-regional-contact-binding-v1")
+        str(c.platform==nil ? "NYC-regional-contact-binding-v1":"NYC-regional-contact-binding-v2-layered")
         word(UInt32(bitPattern:Int32(c.key.x)));word(UInt32(bitPattern:Int32(c.key.z)))
         str(c.terrain.sourceTileSHA256);str(c.road.receipt.terrainSHA256)
         str(c.road.receipt.worldGeometrySHA256);str(c.obstacles.receipt.terrainSHA256)
@@ -86,10 +89,17 @@ final class V15RegionalNativeStage {
         for b in c.obstacles.ground{box(b)}
         word(UInt32(c.obstacles.air.count))
         for a in c.obstacles.air{box(a.box);word(a.minY.bitPattern);word(a.maxY.bitPattern)}
+        if let platform=c.platform{
+            str(platform.sourceSemanticSHA256)
+            word(UInt32(platform.padTriangles));data(platform.positions)
+            word(UInt32(platform.padGroups.count))
+            for group in platform.padGroups{word(UInt32(group))}
+        }
         return sha.finalize().map{String(format:"%02x",$0)}.joined()
     }
     private static func decode(_ bytes:Data,count:Int,into rows:inout [NYCGroundTriangle])throws{
-        guard count>0,count<=131072,bytes.count==count*36 else{throw Invalid.extent}
+        guard count>=0,count<=131072,bytes.count==count*36,
+              rows.count<=131072-count else{throw Invalid.extent}
         try bytes.withUnsafeBytes{raw in
             func f(_ offset:Int)->Float{
                 Float(bitPattern:UInt32(littleEndian:raw.loadUnaligned(fromByteOffset:offset,as:UInt32.self)))
@@ -104,8 +114,17 @@ final class V15RegionalNativeStage {
     }
     static func prepare(catalog:Catalog,visual:Catalog.ConnectedBatch,
         contact:Catalog.ContactBatch,budget:UInt64,existingNativeBytes:UInt64=0)throws->V15RegionalNativeStage{
-        guard catalog.matchesContact(contact,to:visual),!contact.cells.isEmpty,contact.cells.count<=9,
-              contact.semanticRevision==nil,contact.cells.allSatisfy({$0.platform==nil}) else{throw Invalid.identity}
+        guard catalog.matchesContact(contact,to:visual),!contact.cells.isEmpty,contact.cells.count<=9 else{throw Invalid.identity}
+        // The semantic catalog was verified by the original source reader.
+        // A layered batch is all-or-nothing: even a cell with zero pads
+        // retains its semantic revision and original layer partition.
+        for cell in contact.cells{
+            if let revision=contact.semanticRevision{
+                guard let platform=cell.platform,platform.sourceSemanticSHA256==revision,
+                      platform.receipt==cell.obstacles.receipt,
+                      platform.positions.count==platform.padTriangles*36 else{throw Invalid.identity}
+            }else if cell.platform != nil{throw Invalid.identity}
+        }
         guard budget>0,budget<=128*1024*1024,contact.reservedBytes>=0 else{throw Invalid.budget}
         var accounted=UInt64(contact.reservedBytes)
         guard accounted<=budget else{throw Invalid.budget}
@@ -121,10 +140,12 @@ final class V15RegionalNativeStage {
             var provisional=accounted
             try add(reserve,to:&provisional,limit:budget)
             peak=max(peak,provisional)
-            let count=cell.terrain.triangles+cell.road.contactTriangles
+            let pads=cell.platform?.padTriangles ?? 0
+            let count=cell.terrain.triangles+cell.road.contactTriangles+pads
             var rows=[NYCGroundTriangle]();rows.reserveCapacity(count)
             try decode(cell.terrain.contact,count:cell.terrain.triangles,into:&rows)
             try decode(cell.road.contact,count:cell.road.contactTriangles,into:&rows)
+            if let platform=cell.platform{try decode(platform.positions,count:pads,into:&rows)}
             let boxes=cell.obstacles.ground.map{NYCObstacle(x:$0.x,z:$0.z,halfX:$0.halfX,halfZ:$0.halfZ,yaw:$0.yaw)}
             let air=cell.obstacles.air.map{a in
                 NYCAirObstacle(x:a.box.x,z:a.box.z,halfX:a.box.halfX,halfZ:a.box.halfZ,yaw:a.box.yaw,minY:a.minY,maxY:a.maxY)
@@ -133,7 +154,12 @@ final class V15RegionalNativeStage {
             let ok=rows.withUnsafeBufferPointer{r in
                 boxes.withUnsafeBufferPointer{b in
                     air.withUnsafeBufferPointer{a in
-                        nyc_world_set_complete_physics_cell(world,x,z,b.baseAddress,UInt32(b.count),
+                        if contact.semanticRevision != nil{
+                            return nyc_world_set_layered_physics_cell(world,x,z,b.baseAddress,UInt32(b.count),
+                                r.baseAddress,UInt32(r.count),UInt32(cell.terrain.triangles),
+                                UInt32(cell.road.contactTriangles),UInt32(pads),a.baseAddress,UInt32(a.count)) != 0
+                        }
+                        return nyc_world_set_complete_physics_cell(world,x,z,b.baseAddress,UInt32(b.count),
                             r.baseAddress,UInt32(r.count),a.baseAddress,UInt32(a.count),1) != 0
                     }
                 }
@@ -145,12 +171,22 @@ final class V15RegionalNativeStage {
             try add(native,to:&accounted,limit:budget)
             peak=max(peak,accounted)
             receipts.append(.init(key:cell.key,sourceSHA256:digest(cell),terrainTriangles:cell.terrain.triangles,
-                roadTriangles:cell.road.contactTriangles,groundObstacles:boxes.count,airObstacles:air.count,nativeBytes:native))
+                roadTriangles:cell.road.contactTriangles,groundObstacles:boxes.count,airObstacles:air.count,nativeBytes:native,
+                padTriangles:pads,semanticRevision:contact.semanticRevision))
         }
         let result=V15RegionalNativeStage(world:world,receipts:receipts,peak:peak,
             inputReservation:initial,nativeBudget:budget)
         transferred=true
         return result
+    }
+    /// Resolve an initial support receipt before the native transaction.
+    /// The staged cell is transferred as an unchanged node, including
+    /// the exact triangle ordinal; no post-commit fallible seeding.
+    func seedSupport(x:Double,z:Double,reference:Double,allowed:UInt32,preferred:UInt32)->NYCSupportChoice?{
+        var choice=NYCSupportChoice()
+        guard nyc_world_resolve_support(world,x,z,reference,1e-6,1e-6,allowed,preferred,&choice) != 0
+        else{return nil}
+        return choice
     }
     /// Exact staging capacity before a caller requests a transfer.
     func validates(_ keys:Set<Key>)->Bool{
