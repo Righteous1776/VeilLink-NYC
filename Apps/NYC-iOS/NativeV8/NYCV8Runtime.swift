@@ -700,6 +700,112 @@ struct V8StartupWatchdog {
 
 /// Bounded asynchronous diagnostics archive. One latest snapshot per session,
 /// at most five files. Legacy observer storage is intentionally unchanged.
+/// Retain a bounded set of actual lifecycle snapshots alongside the
+/// backward-compatible latest-session JSON. Never enumerate save roots.
+enum V15DiagnosticSegments {
+    static let sessionLimit=5
+    static let segmentLimit=4
+    static let byteLimit=2*1024*1024
+    typealias Snapshot=V8RuntimeJournal.Diagnostics
+    struct Identity:Equatable,Hashable{
+        let session:String
+        let epoch:UInt64
+    }
+    static func identity(_ snapshot:Snapshot)->Identity{
+        .init(session:snapshot.session,epoch:snapshot.epoch)
+    }
+    static func sequence(_ snapshot:Snapshot)->UInt64{
+        max(snapshot.normal.last?.sequence ?? 0,snapshot.critical.last?.sequence ?? 0,snapshot.firstFault?.sequence ?? 0)
+    }
+    static func newer(_ next:Snapshot,than old:Snapshot)->Bool{
+        next.session==old.session &&
+        (next.epoch>old.epoch || (next.epoch==old.epoch && sequence(next)>=sequence(old)))
+    }
+    /// Coalesce only within an epoch; retain the latest four epochs per
+    /// session. Bounded backlog independent of disk speed.
+    static func enqueue(_ snapshot:Snapshot,into pending:inout [Snapshot]){
+        guard UUID(uuidString:snapshot.session) != nil else{return}
+        if let index=pending.firstIndex(where:{identity($0)==identity(snapshot)}){
+            if newer(snapshot,than:pending[index]){pending[index]=snapshot}
+        }else{pending.append(snapshot)}
+        let sessions=Array(Set(pending.map(\.session)))
+        for session in sessions{
+            let indices=pending.indices.filter{pending[$0].session==session}
+            if indices.count>segmentLimit{
+                let ordered=indices.sorted{pending[$0].epoch<pending[$1].epoch}
+                for index in ordered.dropLast(segmentLimit).sorted(by:>){pending.remove(at:index)}
+            }
+        }
+        while pending.count>sessionLimit*segmentLimit{pending.removeFirst()}
+    }
+    private static func regular(_ url:URL)->Bool{
+        guard let info=try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey]) else{return false}
+        return info.isRegularFile==true && info.isSymbolicLink != true
+    }
+    private static func read(_ url:URL)throws->Snapshot?{
+        let fm=FileManager.default
+        guard fm.fileExists(atPath:url.path) else{return nil}
+        guard regular(url),let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size<=byteLimit else{
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let data=try Data(contentsOf:url)
+        guard data.count<=byteLimit else{throw CocoaError(.fileReadCorruptFile)}
+        return try JSONDecoder().decode(Snapshot.self,from:data)
+    }
+    private static func parseSegment(_ url:URL)->Identity?{
+        let name=url.lastPathComponent
+        let fields=name.split(separator:".")
+        guard fields.count==4,fields[2]=="segment",fields[3]=="json",
+              UUID(uuidString:String(fields[0])) != nil,let epoch=UInt64(fields[1]) else{return nil}
+        return .init(session:String(fields[0]),epoch:epoch)
+    }
+    static func write(_ snapshot:Snapshot,folder:URL)throws{
+        let fm=FileManager.default
+        guard UUID(uuidString:snapshot.session) != nil else{throw CocoaError(.fileWriteInvalidFileName)}
+        try fm.createDirectory(at:folder,withIntermediateDirectories:true)
+        let latest=folder.appendingPathComponent(snapshot.session+".json")
+        let segment=folder.appendingPathComponent(snapshot.session+"."+String(snapshot.epoch)+".segment.json")
+        let data=try JSONEncoder().encode(snapshot)
+        guard data.count<=byteLimit else{throw CocoaError(.fileWriteOutOfSpace)}
+        // Preserve the newer snapshot even when an older background
+        // completion reaches the archive after the lifecycle boundary.
+        if let old=try read(segment){
+            guard old.session==snapshot.session,old.epoch==snapshot.epoch else{throw CocoaError(.fileReadCorruptFile)}
+            if newer(snapshot,than:old){try data.write(to:segment,options:.atomic)}
+        }else{try data.write(to:segment,options:.atomic)}
+        if let old=try read(latest){
+            guard old.session==snapshot.session else{throw CocoaError(.fileReadCorruptFile)}
+            if newer(snapshot,than:old){try data.write(to:latest,options:.atomic)}
+        }else{try data.write(to:latest,options:.atomic)}
+        try prune(folder:folder,preserving:snapshot.session)
+    }
+    static func prune(folder:URL,preserving:String)throws{
+        let fm=FileManager.default
+        let files=try fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:[.isRegularFileKey,.isSymbolicLinkKey,.contentModificationDateKey])
+        let latest=files.filter{url in
+            url.pathExtension=="json" && UUID(uuidString:url.deletingPathExtension().lastPathComponent) != nil && regular(url)
+        }
+        let sorted=latest.sorted{a,b in
+            let left=a.deletingPathExtension().lastPathComponent,right=b.deletingPathExtension().lastPathComponent
+            if left==preserving{return right != preserving}
+            if right==preserving{return false}
+            let x=(try? a.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let y=(try? b.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return x==y ? left<right:x>y
+        }
+        let retained=Set(sorted.prefix(sessionLimit).map{$0.deletingPathExtension().lastPathComponent})
+        for url in sorted.dropFirst(sessionLimit){try fm.removeItem(at:url)}
+        var segments=[String:[(UInt64,URL)]]()
+        for url in files{
+            guard let id=parseSegment(url),regular(url) else{continue}
+            if !retained.contains(id.session){try fm.removeItem(at:url)}
+            else{segments[id.session,default:[]].append((id.epoch,url))}
+        }
+        for group in segments.values{
+            for (_,url) in group.sorted(by:{$0.0>$1.0}).dropFirst(segmentLimit){try fm.removeItem(at:url)}
+        }
+    }
+}
 final class V12DiagnosticArchive {
     static let shared=V12DiagnosticArchive()
     private let lock=NSLock()
@@ -712,9 +818,7 @@ final class V12DiagnosticArchive {
     }
     func submit(_ snapshot:V8RuntimeJournal.Diagnostics){
         lock.lock()
-        pending.removeAll{$0.session==snapshot.session}
-        pending.append(snapshot)
-        if pending.count>5{pending.removeFirst(pending.count-5)}
+        V15DiagnosticSegments.enqueue(snapshot,into:&pending)
         if scheduled{lock.unlock();return}
         scheduled=true;lock.unlock()
         queue.async{self.drain()}
@@ -724,22 +828,8 @@ final class V12DiagnosticArchive {
             lock.lock()
             guard !pending.isEmpty else{scheduled=false;lock.unlock();return}
             let next=pending.removeFirst();lock.unlock()
-            do{
-                let fm=FileManager.default
-                try fm.createDirectory(at:folder,withIntermediateDirectories:true)
-                let data=try JSONEncoder().encode(next)
-                guard data.count<=2*1024*1024 else{continue}
-                try data.write(to:folder.appendingPathComponent(next.session+".json"),options:.atomic)
-                let files=try fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:[.contentModificationDateKey]).filter{$0.pathExtension=="json" && UUID(uuidString:$0.deletingPathExtension().lastPathComponent) != nil}
-                let sorted=files.sorted{a,b in
-                    let x=(try? a.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                    let y=(try? b.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                    return x>y
-                }
-                for url in sorted.dropFirst(5){try fm.removeItem(at:url)}
-            }catch{
-                // Memory snapshot is still exportable; storage failure is
-                // visible without recursively enqueuing diagnostic writes.
+            do{try V15DiagnosticSegments.write(next,folder:folder)}
+            catch{
                 lock.lock();storageError=String(error.localizedDescription.prefix(200));lock.unlock()
             }
         }

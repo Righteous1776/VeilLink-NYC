@@ -181,7 +181,11 @@ final class NYCV8PreviewModel: ObservableObject {
         mobility.externalPresentation(active:active,now:ProcessInfo.processInfo.systemUptime)
         lock.unlock()
         journal.deviceTrace.presentationLifecycle(active:active)
-        if !active{frameEvidence.lifecycle(active:false,epoch:journal.snapshot().epoch)}
+        if !active{
+            // Seal the outgoing epoch before suspend rotates the journal.
+            V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
+            frameEvidence.lifecycle(active:false,epoch:journal.snapshot().epoch)
+        }
         if !active {releaseControls();sampleHUDFPS(active:false);performance.reset();frameGovernor.resetCadence();stopVehicleHaptics()}
         if !active {_ = watchdog.sample(now:ProcessInfo.processInfo.systemUptime,active:false,ready:false)}
         if active {journal.resume();frameEvidence.lifecycle(active:true,epoch:journal.snapshot().epoch);resumeStartup?()}else{journal.transition(.suspended)}

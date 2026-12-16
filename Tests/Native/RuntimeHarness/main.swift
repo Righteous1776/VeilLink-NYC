@@ -1067,3 +1067,57 @@ do{
     precondition(ledger.accept() && ledger.recoveries==2 && ledger.lastRecoveredLength==1)
 }
 print("V15_ACTOR_VISUAL_FAULT_ISOLATION PASS known_rejects=true unknown_fail_closed=true stale_receipt=true checkpoint_gate=true rejection_ledger=true")
+
+
+// Real temporary-file regression for the production diagnostic archive.
+// The latest projection must not regress on delayed callbacks; segments
+// retain separate epochs and never touch unrelated checkpoint data.
+do{
+    let fm=FileManager.default
+    let folder=fm.temporaryDirectory.appendingPathComponent("nyc-diagnostics-"+UUID().uuidString)
+    try fm.createDirectory(at:folder,withIntermediateDirectories:true)
+    defer{try? fm.removeItem(at:folder)}
+    let unrelated=folder.appendingPathComponent("checkpoint.json")
+    try Data("keep".utf8).write(to:unrelated)
+    let journal=V8RuntimeJournal()
+    journal.transition(.streaming)
+    journal.record("metric","initial")
+    let earliest=journal.diagnosticSnapshot()
+    try V15DiagnosticSegments.write(earliest,folder:folder)
+    var backlog=[V8RuntimeJournal.Diagnostics]()
+    V15DiagnosticSegments.enqueue(earliest,into:&backlog)
+    journal.record("metric","newer")
+    let newer=journal.diagnosticSnapshot()
+    V15DiagnosticSegments.enqueue(newer,into:&backlog)
+    V15DiagnosticSegments.enqueue(earliest,into:&backlog)
+    precondition(backlog.count==1 && V15DiagnosticSegments.sequence(backlog[0])==V15DiagnosticSegments.sequence(newer))
+    for i in 1...7{
+        journal.setSurfacePaused(true,now:Double(i)*2)
+        journal.record("metric","pause")
+        let paused=journal.diagnosticSnapshot()
+        V15DiagnosticSegments.enqueue(paused,into:&backlog)
+        try V15DiagnosticSegments.write(paused,folder:folder)
+        journal.setSurfacePaused(false,now:Double(i)*2+1)
+        journal.record("metric","resume")
+        let resumed=journal.diagnosticSnapshot()
+        V15DiagnosticSegments.enqueue(resumed,into:&backlog)
+        try V15DiagnosticSegments.write(resumed,folder:folder)
+    }
+    let current=journal.diagnosticSnapshot()
+    try V15DiagnosticSegments.write(earliest,folder:folder)
+    let latest=folder.appendingPathComponent(journal.session+".json")
+    let stored=try JSONDecoder().decode(V8RuntimeJournal.Diagnostics.self,from:Data(contentsOf:latest))
+    precondition(stored.epoch==current.epoch && V15DiagnosticSegments.sequence(stored)==V15DiagnosticSegments.sequence(current))
+    precondition(backlog.count==4)
+    let segments=try fm.contentsOfDirectory(atPath:folder.path).filter{$0.hasSuffix(".segment.json")}
+    precondition(segments.count==4 && !segments.contains(journal.session+"."+String(earliest.epoch)+".segment.json"))
+    for _ in 0..<7{
+        let other=V8RuntimeJournal()
+        try V15DiagnosticSegments.write(other.diagnosticSnapshot(),folder:folder)
+    }
+    let files=try fm.contentsOfDirectory(atPath:folder.path)
+    precondition(files.filter{UUID(uuidString:URL(fileURLWithPath:$0).deletingPathExtension().lastPathComponent) != nil}.count==5)
+    precondition(files.filter{$0.hasSuffix(".segment.json")}.count<=20)
+    precondition(try Data(contentsOf:unrelated)==Data("keep".utf8))
+}
+print("V15 DIAGNOSTIC real segment persistence, stale snapshot rejection and bounded retention PASS")
