@@ -4,23 +4,29 @@ on:
     workflows: ["V15 foundation source emission semantics (no IPA)"]
     types: [completed]
     branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalSupportAudit.swift'
+      - 'Tests/Native/RegionalSupportAuditHarness/main.swift'
+      - '.github/workflows/v15-foundation-semantics-native.yml'
   workflow_dispatch:
     inputs:
       source_run:
         description: Successful source emission semantics run ID from this repository
         type: string
         required: true
-        default: '49461768308'
+        default: '49465423933'
 permissions:
   contents: read
   actions: read
 jobs:
   native:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: macos-26
     timeout-minutes: 25
     env:
-      SOURCE_RUN: ${{ github.event.workflow_run.id || inputs.source_run }}
+      SOURCE_RUN: ${{ github.event.workflow_run.id || inputs.source_run || '49465423933' }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -85,6 +91,13 @@ jobs:
           SRC=Apps/NYC-iOS/NativeV8
           swiftc -O "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15RegionalTerrainPack.swift" "$SRC/NYCV15RegionalRoadPack.swift" "$SRC/NYCV15FaceRoadPack.swift" "$SRC/NYCV15RegionalFacePack.swift" "$SRC/NYCV15RegionalFoundationVisual.swift" "$SRC/NYCV15FlatLayerPack.swift" "$SRC/NYCV15RegionalFoundationIndex.swift" "$SRC/NYCV15RegionalVisualStage.swift" Tests/Native/RegionalCandidateHarness/main.swift -o /tmp/joint-platform
           /tmp/joint-platform Build/Regional Build/RegionalEvidence/receipt.json Build/Semantics/emission.json Build/Semantics/verification.json "$(cat Build/Evidence/semantic.sha256)" "$(cat Build/Evidence/proof.sha256)" | tee Build/Evidence/joint.log
+      - name: Independent three-layer support census with real native queries
+        run: |
+          set -euo pipefail
+          SRC=Apps/NYC-iOS/NativeV8
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror -c Engine/Native/World/NYCNativeCore.cpp -o /tmp/v15-support-core.o
+          swiftc -O -import-objc-header Engine/Native/Interop/NYCNativeCore.h "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15RegionalTerrainPack.swift" "$SRC/NYCV15RegionalRoadPack.swift" "$SRC/NYCV15FaceRoadPack.swift" "$SRC/NYCV15RegionalFacePack.swift" "$SRC/NYCV15RegionalFoundationVisual.swift" "$SRC/NYCV15FlatLayerPack.swift" "$SRC/NYCV15RegionalFoundationIndex.swift" "$SRC/NYCV15RegionalVisualStage.swift" "$SRC/NYCV15RegionalSupportAudit.swift" Tests/Native/RegionalSupportAuditHarness/main.swift /tmp/v15-support-core.o -Xlinker -lc++ -o /tmp/v15-support-audit
+          /tmp/v15-support-audit Build/Regional Build/Semantics/emission.json Build/Semantics/verification.json "$(cat Build/Evidence/semantic.sha256)" "$(cat Build/Evidence/proof.sha256)" Build/Evidence/support-census.json | tee Build/Evidence/support-census.log
       - uses: actions/upload-artifact@v4
         with:
           name: v15-native-foundation-semantics-proof
