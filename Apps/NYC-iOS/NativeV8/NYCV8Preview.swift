@@ -3279,6 +3279,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var skylineCount=0
     private var lastSkylineVisible=Set<V8CellID>()
     private var skylineRevisions=[V8CellID:String]()
+    private var massingPublishedEpoch:UInt64?
+    private var massingContinuityWindow=V15MassingContinuity()
     private let massingWorker=DispatchQueue(label:"nyc.v15.massing-stage",qos:.userInitiated)
     private let massingMailbox=V15MassingMailbox<V15MassingFrameReply>()
     private var facadeGrades: V15FacadeGrades?
@@ -4171,6 +4173,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         if let indoor=frame.interior{
             // Exterior prepared generations cannot become an indoor publication.
             _ = massingMailbox.take()
+            massingContinuityWindow.reset();massingPublishedEpoch=nil
             furnitureRenderer?.suspendAuthored(now:now)
             submitted=drawInterior(indoor,frame:frame,pass:pass,drawable:drawable,command:command,device:device,depth:depth,epoch:frameEpoch,now:now,pressure:pressureLevel,thermal:thermal,cadence:cadence)
             return
@@ -4247,6 +4250,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let nextSkylineRevisions=Dictionary(uniqueKeysWithValues:skyline.chunks.map{($0.id,$0.revision)})
         let nearChanged=visible != lastVisible || nextMassRevisions != massRevisions
         let farChanged=nearChanged || skylineVisible != lastSkylineVisible || nextSkylineRevisions != skylineRevisions
+        var massingContinuity=false
         if separateSimulation{
             let key=V15MassingFrameKey(epoch:frameEpoch,near:nextMassRevisions,far:nextSkylineRevisions)
             var published=false
@@ -4265,8 +4269,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     // Transfer the result into tracked residency before the
                     // mailbox allocation lease is released.
                     model.journal.resources.updateTrackedGPUResident(trackedStreamResources())
+                    massingPublishedEpoch=frameEpoch;massingContinuityWindow.reset()
                     published=true
                 }
+            }
+            if !nearChanged && !farChanged{
+                massingPublishedEpoch=frameEpoch;massingContinuityWindow.reset()
             }
             if (nearChanged || farChanged) && !published{
                 if !massingMailbox.busy{
@@ -4315,12 +4323,26 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     }
                     if !admitted{deferResourceFrame(now:now,urgent:false);return}
                 }
-                // An in-progress worker is ordinary streaming, not an
-                // allocation failure. Poll next frame rather than the
-                // existing 80 ms failure backoff. Preserve proof fencing.
-                startupBlocked("waiting massing generation")
-                model.frameGovernor.skipRetryTick()
-                return
+                // Do not stop drawing simply because optional massing
+                // is being assembled. Continue with the complete prior
+                // pair only while current physical coverage is exact.
+                // Do not offer or certify any new collision generation
+                // based on this temporary presentation.
+                let insideWindow=massingContinuityWindow.window(now:now)
+                let groundVersions=Dictionary(uniqueKeysWithValues:physicalGround.map{($0.id,$0.revision)})
+                massingContinuity=insideWindow && !lowPower && !allocationDeferred && !allocationError &&
+                    V15MassingContinuity.eligible(epoch:frameEpoch,committedEpoch:massingPublishedEpoch,
+                        hasProof:model.journal.hasCurrentRenderProof(),pressure:pressureLevel,thermal:thermal,
+                        diagnostic:facadeComparison || ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test"),
+                        physicsHealthy:frame.physicsError==nil && physicalIDs.isSubset(of:installed),
+                        physical:physicalIDs,desiredNear:nextMassRevisions,desiredFar:nextSkylineRevisions,
+                        committedNear:massRevisions,committedFar:skylineRevisions,
+                        desiredGround:groundVersions,installed:frame.physicsVersions)
+                if !massingContinuity{
+                    startupBlocked("waiting massing generation")
+                    model.frameGovernor.skipRetryTick()
+                    return
+                }
             }
         }else{
             if nearChanged || farChanged {
@@ -4381,7 +4403,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                   physicalMass.allSatisfy({massRevisions[$0.id]==$0.revision}) else{
                 deferResourceFrame(now:now,urgent:false);return
             }
-            physicsError=simulation.offer(demand) ? frame.physicsError:"Candidate physics demand rejected"
+            if !massingContinuity{
+                physicsError=simulation.offer(demand) ? frame.physicsError:"Candidate physics demand rejected"
+            }
             readyActorCells=V15PublicationGate.matching(expected:pairs,installed:frame.physicsVersions).intersection(installed)
             // Do not publish a changed visual cell against a previous native
             // revision. Newly streaming cells retain the existing partial policy.
@@ -4880,12 +4904,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }){deferResourceFrame(now:now,urgent:true);return}
         let openingErrors=[snapshot.openFailure,staticSnapshot.openFailure,scenery.openFailure,skyline.openFailure,street.openFailure,boroughRenderer?.openFailure,terrainRenderer?.openFailure]
         if let openingError=openingErrors.compactMap({$0}).first {fatal(openingError)}
-        let resourcesReady=(!separateSimulation || Set(pairs.keys).isSubset(of:readyActorCells)) && snapshot.activeReady && staticSnapshot.activeReady && scenery.opened && skyline.opened && street.activeReady &&
+        let resourcesReady = !massingContinuity && (!separateSimulation || Set(pairs.keys).isSubset(of:readyActorCells)) && snapshot.activeReady && staticSnapshot.activeReady && scenery.opened && skyline.opened && street.activeReady &&
             boroughRenderer?.opened == true && terrainRenderer?.opened == true && actorRenderer?.ready == true && personRenderer?.ready == true && treeRenderer?.ready == true && streetLights?.ready == true && furnitureRenderer?.ready == true
         let drivingStatus = ["clear","waiting for cells","building collision","no ground"]
         let motion = driving ? " / \(Int(abs(drive.speed)*3.6)) km/h / \(drivingStatus[min(Int(drive.blocked),3)])" : ""
         let detail = "visual cells \(snapshot.chunks.count)/\(massDemands.filter{$0.priority<=2}.count) / physics cells \(physicalIDs.count) / skyline \(skylineCount) / instances \(count3D) / triangles \(staticTriangles) / borough candidates \(boroughCount) / street \(streetTriangles) / scenery \(sceneryTriangles) / terrain \(terrainTriangles) / trees \(trees) / taxis \(taxiCount) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
-        let message = issue.map { "FAIL: \($0)" } ?? ((!resourcesReady ? "Preparing required resources / " : count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
+        let message = issue.map { "FAIL: \($0)" } ?? ((massingContinuity ? "Continuity presentation / " : !resourcesReady ? "Preparing required resources / " : count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
         let logMetrics=now-lastMetricLog>=1
         if logMetrics && !resourcesReady{
             logger.notice("V14_BOOTSTRAP_PENDING session=\(self.model.journal.session,privacy:.public) mass=\(snapshot.activeReady) static=\(staticSnapshot.activeReady) scenery=\(scenery.opened) skyline=\(skyline.opened) street=\(street.activeReady) borough=\(self.boroughRenderer?.opened == true) terrain=\(self.terrainRenderer?.opened == true) actors=\(self.actorRenderer?.ready == true) person=\(self.personRenderer?.ready == true) trees=\(self.treeRenderer?.ready == true) lights=\(self.streetLights?.ready == true) furniture=\(self.furnitureRenderer?.ready == true) issue=\(issue ?? "none",privacy:.public)")
@@ -4930,6 +4954,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // Expected geometry derives from the same validated resident chunks
         // selected for this frame, not a global Midtown instance threshold.
         let expectedMassing=expectedUniqueMassing
+        let continuityPresentation=massingContinuity
         let expectedStatic=staticSnapshot.chunks.reduce(0){$0+$1.vertices.count/3}
         let expectedTerrain=terrainRenderer?.expectedTriangles ?? 0
         let terrainReady=terrainRenderer?.activeReady == true
@@ -5003,13 +5028,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 if completedStatic > 0 && issue == nil { self.logStatic(completedStatic) }
                 let boroughVisible=boroughDraw?.completedCount ?? 0
                 let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
-                self.model.frameGovernor.complete(cpu:cpuMS,gpu:gpuMS,thermal:thermal,pressure:pressureLevel,canPromote:canPromote && resourcesReady && issue==nil,generation:cadence.generation)
+                self.model.frameGovernor.complete(cpu:cpuMS,gpu:gpuMS,thermal:thermal,pressure:pressureLevel,canPromote:canPromote && (resourcesReady || (continuityPresentation && cadence.fps==60)) && issue==nil,generation:cadence.generation)
                 journal.deviceTrace.frame(cpuMS:cpuMS,gpuMS:gpuMS,pressure:pressureLevel)
                 if logMetrics {
                     let pacing=self.model.frameGovernor.snapshot()
                     self.logger.notice("V10_A15_RUNTIME session=\(journal.session,privacy:.public) target=\(pacing.targetFPS,privacy:.public) submitted=\(pacing.submitted,privacy:.public) completed=\(pacing.completed,privacy:.public) backpressure=\(pacing.backpressure,privacy:.public) metal_allocated=\(metalAllocated,privacy:.public) headroom=\(headroom,privacy:.public) near_budget_mib=\(cacheLimit,privacy:.public)")
                     journal.record("a15","target=\(pacing.targetFPS) submitted=\(pacing.submitted) completed=\(pacing.completed) backpressure=\(pacing.backpressure) metal=\(metalAllocated) headroom=\(headroom) nearMiB=\(cacheLimit)")
-                    journal.record("v15RenderPass","gpuCommandMS=\(gpuMS) actorRejected=\(faults.recoverableActor?.rawValue ?? "none") visualFault=\(faults.visualIssue != nil) "+passEvidence)
+                    journal.record("v15RenderPass","gpuCommandMS=\(gpuMS) actorRejected=\(faults.recoverableActor?.rawValue ?? "none") visualFault=\(faults.visualIssue != nil) massingContinuity=\(continuityPresentation) "+passEvidence)
                 }
                 if logMetrics && resourcesReady && issue==nil {
                     self.logger.notice("V10_FLIGHT_COMPLETED session=\(journal.session,privacy:.public) triangles=\(heliTriangles,privacy:.public) altitude=\(flight.altitude,privacy:.public)")
