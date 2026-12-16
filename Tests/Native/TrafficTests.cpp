@@ -153,6 +153,36 @@ int main(){
     for(int i=0;i<100;++i)nyc_traffic_step(blocked,0,0,.1);
     assert(nyc_traffic_copy(blocked,poses,NYC_TRAFFIC_CAPACITY)==1&&poses[0].x>0);
     nyc_traffic_destroy(blocked);
+    // A walking player's 0.35 m footprint must induce braking before
+    // the next displacement intersects it, rather than merely clipping
+    // a vehicle at the contact boundary. A lateral footprint must not
+    // inhibit travel; clearing a footprint restores normal motion.
+    auto* yielding=nyc_traffic_create(lanes,3);
+    auto* lateral=nyc_traffic_create(lanes,3);
+    assert(yielding&&lateral);
+    NYCTrafficCheckpointCar approaching{0,1,0,0,-1,140,8,0};
+    assert(nyc_traffic_restore(yielding,&bm,&approaching,1));
+    assert(nyc_traffic_restore(lateral,&bm,&approaching,1));
+    const NYCDynamicCircle walker{0,10,.35f},offLane{0,20,.35f};
+    assert(nyc_traffic_set_obstacles(yielding,&walker,1));
+    assert(nyc_traffic_set_obstacles(lateral,&offLane,1));
+    nyc_traffic_step(yielding,0,10,.1);
+    nyc_traffic_step(lateral,0,10,.1);
+    NYCTrafficPose unobstructed[NYC_TRAFFIC_CAPACITY];
+    assert(nyc_traffic_copy(yielding,poses,NYC_TRAFFIC_CAPACITY)==1);
+    assert(nyc_traffic_copy(lateral,unobstructed,NYC_TRAFFIC_CAPACITY)==1);
+    assert(poses[0].speed<8&&poses[0].speed>0&&poses[0].x>-10);
+    assert(unobstructed[0].speed>8&&unobstructed[0].x>poses[0].x);
+    for(int i=0;i<150;++i)nyc_traffic_step(yielding,0,10,.1);
+    assert(nyc_traffic_copy(yielding,poses,NYC_TRAFFIC_CAPACITY)==1);
+    assert(poses[0].x<=-2.55f&&poses[0].x>-2.75f&&poses[0].speed<.01f);
+    assert(nyc_traffic_set_obstacles(yielding,nullptr,0));
+    for(int i=0;i<80;++i)nyc_traffic_step(yielding,0,10,.1);
+    assert(nyc_traffic_copy(yielding,poses,NYC_TRAFFIC_CAPACITY)==1);
+    assert(poses[0].x>0&&poses[0].speed>0);
+    nyc_traffic_destroy(yielding);
+    nyc_traffic_destroy(lateral);
+    std::cout<<"V15_PLAYER_ANTICIPATORY_YIELD PASS\n";
     // New crossing admission follows the conflicting signal; existing
     // reservations survive a phase flip and don't need a second green/WALK.
     auto*walkSignal=nyc_traffic_create(crossing,4);assert(walkSignal&&nyc_traffic_set_links(walkSignal,crossingLinks,2));
