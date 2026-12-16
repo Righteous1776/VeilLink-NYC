@@ -3236,6 +3236,27 @@ private struct V15FacadeGrades {
     }
 }
 
+/// Exact content identity for the staged near/far pair. Cell order is
+/// deliberately not part of the identity, matching the existing renderer's
+/// immutable pack semantics; the worker preserves first occurrence order.
+private struct V15MassingFrameKey:Equatable{
+    let epoch:UInt64
+    let near,far:[V8CellID:String]
+}
+private final class V15MassingAllocation{
+    private let release:()->Void
+    init(_ release:@escaping()->Void){self.release=release}
+    deinit{release()}
+}
+private struct V15MassingFrameReply{
+    let key:V15MassingFrameKey
+    let allocation:V15MassingAllocation
+    let succeeded,replacedNear:Bool
+    let near,far:MTLBuffer?
+    let nearCount,farCount,uniqueCount:Int
+    let nearIDs:Set<UInt32>
+}
+
 private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private let model: NYCV8PreviewModel
     private let runtime:V12RuntimeComposition
@@ -3257,6 +3278,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var skylineBuffer:MTLBuffer?
     private var skylineCount=0
     private var lastSkylineVisible=Set<V8CellID>()
+    private var skylineRevisions=[V8CellID:String]()
+    private let massingWorker=DispatchQueue(label:"nyc.v15.massing-stage",qos:.userInitiated)
+    private let massingMailbox=V15MassingMailbox<V15MassingFrameReply>()
     private var facadeGrades: V15FacadeGrades?
     private var nearIDs=Set<UInt32>()
     private var expectedUniqueMassing=0
@@ -3506,6 +3530,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     parkingRenderLane.close()
                     lineStore=nil;staticStore=nil;sceneryStore=nil;streetStore=nil;skylineStore=nil
                     terrainRenderer=nil;boroughRenderer=nil;treeRenderer=nil;personRenderer=nil;actorRenderer=nil;sedanPilot=nil;mobilityPilot=nil;furnitureRenderer=nil;streetLights=nil
+                    massingMailbox.close()
                     massBuffer=nil;skylineBuffer=nil;streetBuffers.removeAll();sceneryBuffers.removeAll();staticBuffers.removeAll()
                     staticAttributeBuffers.removeAll();sceneryAttributeBuffers.removeAll();staticMaterials.clear();sceneryMaterials.clear()
                     interiorBuffer=nil;interiorRoom=nil;interiorVertexCount=0;interiorAuthored=false;releaseCafe()
@@ -4144,6 +4169,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // GPU references until the corresponding completion receipts.
         streetMaterials?.reconcile(pressure:pressureLevel,now:now,ledger:model.journal.resources,journal:model.journal,active:frame.interior==nil)
         if let indoor=frame.interior{
+            // Exterior prepared generations cannot become an indoor publication.
+            _ = massingMailbox.take()
             furnitureRenderer?.suspendAuthored(now:now)
             submitted=drawInterior(indoor,frame:frame,pass:pass,drawable:drawable,command:command,device:device,depth:depth,epoch:frameEpoch,now:now,pressure:pressureLevel,thermal:thermal,cadence:cadence)
             return
@@ -4217,52 +4244,122 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // Cross-cell instances share stable IDs. Draw once, even when several
         // intersecting cells are resident. Geometry is immutable in this pack.
         let nextMassRevisions=Dictionary(uniqueKeysWithValues:snapshot.chunks.map{($0.id,$0.revision)})
+        let nextSkylineRevisions=Dictionary(uniqueKeysWithValues:skyline.chunks.map{($0.id,$0.revision)})
         let nearChanged=visible != lastVisible || nextMassRevisions != massRevisions
-        let farChanged=nearChanged || skylineVisible != lastSkylineVisible
-        if nearChanged || farChanged {
-            // Prepare both generations before publishing the exclusion IDs.
-            var nextNearIDs=nearIDs,nextMass=massBuffer,nextMassCount=massCount
-            var nextSkyline=skylineBuffer,nextSkylineCount=skylineCount
-            var nextExpected=expectedUniqueMassing
-            if nearChanged {
-                var seen=V12MassingCoverage(),instances=[SIMD4<Float>]()
-                for chunk in snapshot.chunks {
-                    for i in stride(from:0,to:chunk.vertices.count,by:3) {
-                        if seen.include(UInt32(chunk.vertices[i+2].x)){instances.append(contentsOf:chunk.vertices[i..<i+3])}
+        let farChanged=nearChanged || skylineVisible != lastSkylineVisible || nextSkylineRevisions != skylineRevisions
+        if separateSimulation{
+            let key=V15MassingFrameKey(epoch:frameEpoch,near:nextMassRevisions,far:nextSkylineRevisions)
+            var published=false
+            if let reply=massingMailbox.take(){
+                // Stale resources drop their actual allocation before the
+                // reservation releases. Never certify a different generation.
+                if reply.key==key && model.journal.accepts(frameEpoch){
+                    guard reply.succeeded else{deferResourceFrame(now:now,urgent:true);return}
+                    if reply.replacedNear{
+                        massBuffer=reply.near;massCount=reply.nearCount;nearIDs=reply.nearIDs
                     }
-                }
-                nextNearIDs=seen.ids;nextMassCount=instances.count/3
-                if instances.isEmpty{nextMass=nil}
-                else{
-                    facadeGrades?.apply(to: &instances)
-                    guard let uploaded=instances.withUnsafeBufferPointer({ptr -> MTLBuffer? in
-                        guard let base=ptr.baseAddress else{return nil}
-                        return admittedBuffer(base,ptr.count*MemoryLayout<SIMD4<Float>>.stride)
-                    }) else{deferResourceFrame(now:now,urgent:!allocationDeferred);return}
-                    nextMass=uploaded
+                    skylineBuffer=reply.far;skylineCount=reply.farCount
+                    expectedUniqueMassing=reply.uniqueCount
+                    lastVisible=visible;massRevisions=nextMassRevisions
+                    lastSkylineVisible=skylineVisible;skylineRevisions=nextSkylineRevisions
+                    // Transfer the result into tracked residency before the
+                    // mailbox allocation lease is released.
+                    model.journal.resources.updateTrackedGPUResident(trackedStreamResources())
+                    published=true
                 }
             }
-            if farChanged {
-                var seen=V12MassingCoverage(ids:nextNearIDs),far=[SIMD4<Float>]()
-                for chunk in skyline.chunks {
-                    for i in stride(from:0,to:chunk.vertices.count,by:3) {
-                        if seen.include(UInt32(chunk.vertices[i+2].x)){far.append(contentsOf:chunk.vertices[i..<i+3])}
+            if (nearChanged || farChanged) && !published{
+                if !massingMailbox.busy{
+                    let nearChunks=nearChanged ? snapshot.chunks:[]
+                    let farChunks=skyline.chunks
+                    let seed=nearChanged ? Set<UInt32>():nearIDs
+                    let retainedCount=massCount
+                    let bytes=nearChunks.reduce(0){$0+$1.residentBytes}+farChunks.reduce(0){$0+$1.residentBytes}
+                    // Bound retained source, output arrays, GPU copy and
+                    // estimated ID-table workspace; not a process RSS cap.
+                    let charge=max(1,bytes*3+seed.count*32)
+                    guard bytes<=64*1024*1024,let finish=reserveAllocation(charge) else{
+                        deferResourceFrame(now:now,urgent:!allocationDeferred);return
+                    }
+                    let lease=V15MassingAllocation(finish),grades=facadeGrades
+                    let admitted=massingMailbox.start(on:massingWorker){
+                        var nearBuffer:MTLBuffer?
+                        var nearCount=retainedCount
+                        var ids=seed
+                        func upload(_ vertices:inout [SIMD4<Float>])->MTLBuffer?{
+                            guard !vertices.isEmpty else{return nil}
+                            grades?.apply(to:&vertices)
+                            return vertices.withUnsafeBufferPointer{pointer in
+                                guard let base=pointer.baseAddress else{return nil}
+                                return device.makeBuffer(bytes:base,length:pointer.count*MemoryLayout<SIMD4<Float>>.stride,options:.storageModeShared)
+                            }
+                        }
+                        if nearChanged{
+                            let prepared=V15MassingAssembly.build(nearChunks)
+                            var vertices=prepared.vertices
+                            ids=prepared.ids;nearCount=vertices.count/3
+                            nearBuffer=upload(&vertices)
+                            if nearCount>0 && nearBuffer==nil{
+                                return .init(key:key,allocation:lease,succeeded:false,replacedNear:true,
+                                    near:nil,far:nil,nearCount:0,farCount:0,uniqueCount:0,nearIDs:[])
+                            }
+                        }
+                        let prepared=V15MassingAssembly.build(farChunks,excluding:ids)
+                        var vertices=prepared.vertices
+                        let farCount=vertices.count/3
+                        let farBuffer=upload(&vertices)
+                        let success=farCount==0 || farBuffer != nil
+                        return .init(key:key,allocation:lease,succeeded:success,replacedNear:nearChanged,
+                            near:success ? nearBuffer:nil,far:farBuffer,nearCount:nearCount,
+                            farCount:farCount,uniqueCount:prepared.ids.count,nearIDs:ids)
+                    }
+                    if !admitted{deferResourceFrame(now:now,urgent:false);return}
+                }
+                // An in-progress worker is ordinary streaming, not an
+                // allocation failure. Poll next frame rather than the
+                // existing 80 ms failure backoff. Preserve proof fencing.
+                startupBlocked("waiting massing generation")
+                model.frameGovernor.skipRetryTick()
+                return
+            }
+        }else{
+            if nearChanged || farChanged {
+                // Prepare both generations before publishing the exclusion IDs.
+                var nextNearIDs=nearIDs,nextMass=massBuffer,nextMassCount=massCount
+                var nextSkyline=skylineBuffer,nextSkylineCount=skylineCount
+                var nextExpected=expectedUniqueMassing
+                if nearChanged {
+                    let prepared=V15MassingAssembly.build(snapshot.chunks)
+                    var instances=prepared.vertices
+                    nextNearIDs=prepared.ids;nextMassCount=instances.count/3
+                    if instances.isEmpty{nextMass=nil}
+                    else{
+                        facadeGrades?.apply(to: &instances)
+                        guard let uploaded=instances.withUnsafeBufferPointer({ptr -> MTLBuffer? in
+                            guard let base=ptr.baseAddress else{return nil}
+                            return admittedBuffer(base,ptr.count*MemoryLayout<SIMD4<Float>>.stride)
+                        }) else{deferResourceFrame(now:now,urgent:!allocationDeferred);return}
+                        nextMass=uploaded
                     }
                 }
-                nextExpected=seen.count;nextSkylineCount=far.count/3
-                if far.isEmpty{nextSkyline=nil}
-                else{
-                    facadeGrades?.apply(to: &far)
-                    guard let uploaded=far.withUnsafeBufferPointer({ptr -> MTLBuffer? in
-                        guard let base=ptr.baseAddress else{return nil}
-                        return admittedBuffer(base,ptr.count*16)
-                    }) else{deferResourceFrame(now:now,urgent:!allocationDeferred);return}
-                    nextSkyline=uploaded
+                if farChanged {
+                    let prepared=V15MassingAssembly.build(skyline.chunks,excluding:nextNearIDs)
+                    var far=prepared.vertices
+                    nextExpected=prepared.ids.count;nextSkylineCount=far.count/3
+                    if far.isEmpty{nextSkyline=nil}
+                    else{
+                        facadeGrades?.apply(to: &far)
+                        guard let uploaded=far.withUnsafeBufferPointer({ptr -> MTLBuffer? in
+                            guard let base=ptr.baseAddress else{return nil}
+                            return admittedBuffer(base,ptr.count*16)
+                        }) else{deferResourceFrame(now:now,urgent:!allocationDeferred);return}
+                        nextSkyline=uploaded
+                    }
                 }
+                massBuffer=nextMass;massCount=nextMassCount;nearIDs=nextNearIDs;lastVisible=visible;massRevisions=nextMassRevisions
+                skylineBuffer=nextSkyline;skylineCount=nextSkylineCount;lastSkylineVisible=skylineVisible
+                expectedUniqueMassing=nextExpected;skylineRevisions=nextSkylineRevisions
             }
-            massBuffer=nextMass;massCount=nextMassCount;nearIDs=nextNearIDs;lastVisible=visible;massRevisions=nextMassRevisions
-            skylineBuffer=nextSkyline;skylineCount=nextSkylineCount;lastSkylineVisible=skylineVisible
-            expectedUniqueMassing=nextExpected
         }
         // Preallocate physical static material resources before requesting native
         // installation. Existing far-only draw bindings may still be lazy.

@@ -796,3 +796,69 @@ struct V15VisualCoverageCache {
         return result
     }
 }
+
+
+/// Exact first-occurrence assembly, matching the original render loop.
+/// No geometry reduction: duplicates are spatial memberships of one ID.
+/// The immutable decoded records are shared across the worker boundary.
+struct V15MassingAssembly {
+    let vertices:[SIMD4<Float>]
+    let ids:Set<UInt32>
+    static func build(_ chunks:[V8LineChunk],excluding:Set<UInt32>=[])->Self{
+        var seen=excluding
+        var records=[SIMD4<Float>]()
+        for chunk in chunks{
+            for i in stride(from:0,to:chunk.vertices.count,by:3){
+                let id=UInt32(chunk.vertices[i+2].x)
+                if seen.insert(id).inserted{
+                    records.append(chunk.vertices[i])
+                    records.append(chunk.vertices[i+1])
+                    records.append(chunk.vertices[i+2])
+                }
+            }
+        }
+        return .init(vertices:records,ids:seen)
+    }
+}
+
+/// A worker may not write the render owner's state. The mailbox retains
+/// a single completed value (including its memory lease) until taken.
+/// Closing rejects all later publication; running work keeps its lease
+/// until it actually finishes, not until cancellation was requested.
+final class V15MassingMailbox<Value>{
+    private let lock=NSLock()
+    private var result:Value?
+    private var running=false
+    private var closed=false
+    var busy:Bool{
+        lock.lock();defer{lock.unlock()}
+        return running || result != nil
+    }
+    @discardableResult
+    func start(on queue:DispatchQueue,work:@escaping()->Value)->Bool{
+        lock.lock()
+        guard !closed,!running,result==nil else{lock.unlock();return false}
+        running=true;lock.unlock()
+        queue.async{[self] in
+            let value=work()
+            lock.lock()
+            if !closed{result=value}
+            running=false
+            lock.unlock()
+        }
+        return true
+    }
+    func take()->Value?{
+        lock.lock();defer{lock.unlock()}
+        let value=result;result=nil
+        return value
+    }
+    func close(){
+        lock.lock()
+        closed=true
+        let discarded=result;result=nil
+        lock.unlock()
+        // Resource release must not run under the mailbox lock.
+        withExtendedLifetime(discarded){}
+    }
+}

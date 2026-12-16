@@ -51,3 +51,58 @@ var farIDs=Set<UInt32>()
 for c in far.chunks {for i in stride(from:0,to:c.vertices.count,by:3){farIDs.insert(UInt32(c.vertices[i+2].x))}}
 precondition(farIDs.count>unique.count*2 && far.bytes<=24*1024*1024)
 print("V9 visual coverage: \(farIDs.count) unique instances across \(far.chunks.count) visual cells, compared with \(unique.count) near instances PASS")
+
+
+// Compare the actual decoded original Midtown memberships to the old
+// renderer's scalar first-occurrence algorithm, including exclusion.
+let sampleChunks=try near.map{ c in
+    try pack.read(V8CellID(x:Int32(c["x"] as! Int),z:Int32(c["z"] as! Int)))
+}
+func reference(_ chunks:[V8LineChunk],excluded:Set<UInt32>)->([SIMD4<Float>],Set<UInt32>){
+    var seen=excluded,vertices=[SIMD4<Float>]()
+    for chunk in chunks{
+        for i in stride(from:0,to:chunk.vertices.count,by:3){
+            if seen.insert(UInt32(chunk.vertices[i+2].x)).inserted{
+                vertices.append(contentsOf:chunk.vertices[i..<i+3])
+            }
+        }
+    }
+    return (vertices,seen)
+}
+for inputs in [sampleChunks,Array(sampleChunks.reversed()),sampleChunks+sampleChunks,[]]{
+    for excluded in [Set<UInt32>(),Set(unique.keys.sorted().prefix(100)),Set(unique.keys)]{
+        let result=V15MassingAssembly.build(inputs,excluding:excluded)
+        let expected=reference(inputs,excluded:excluded)
+        precondition(result.vertices==expected.0 && result.ids==expected.1)
+    }
+}
+print("V15 MASSING exact original ordered assembly and exclusion PASS")
+
+// One outstanding worker only; completed reply cannot be overwritten,
+// retirement drains a completed value and rejects a late result.
+do{
+    let queue=DispatchQueue(label:"massing-mailbox-test")
+    let slot=V15MassingMailbox<Int>()
+    let gate=DispatchSemaphore(value:0)
+    precondition(slot.start(on:queue){gate.wait();return 7})
+    precondition(slot.busy && slot.take()==nil)
+    precondition(!slot.start(on:queue){8})
+    gate.signal()
+    queue.sync{}
+    precondition(slot.busy && !slot.start(on:queue){9})
+    precondition(slot.take()==7 && !slot.busy)
+    precondition(slot.start(on:queue){10})
+    queue.sync{}
+    slot.close()
+    precondition(slot.take()==nil && !slot.start(on:queue){11})
+
+    let closed=V15MassingMailbox<Int>()
+    let late=DispatchSemaphore(value:0)
+    precondition(closed.start(on:queue){late.wait();return 99})
+    closed.close()
+    precondition(closed.busy && closed.take()==nil)
+    late.signal()
+    queue.sync{}
+    precondition(!closed.busy && closed.take()==nil && !closed.start(on:queue){100})
+}
+print("V15 MASSING bounded mailbox and retirement PASS")
