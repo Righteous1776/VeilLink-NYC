@@ -49,9 +49,24 @@ final class V8BoroughRenderer {
     private var scratchIndices:[MTLBuffer?]=[nil,nil]
     private var scratchArgs:[MTLBuffer?]=[nil,nil]
     private var buffer:MTLBuffer?
-    private var previous=Set<V8CellID>()
+    private var previous:V15BoroughSourceKey?
+    private var sourceEpoch:UInt64?
+    private var demandCache=V15CoarseDemandCache()
+    private struct SourceReply{
+        let key:V15BoroughSourceKey
+        let epoch:UInt64
+        let buffer:MTLBuffer?
+        let count:Int
+        let succeeded:Bool
+        let reservation:V15PrimaryAllocationLease
+    }
+    private let sourceQueue=DispatchQueue(label:"nyc.v15.borough-source",qos:.userInitiated)
+    private let sourceMailbox=V15MassingMailbox<SourceReply>()
+    private(set) var sourcePending=false
+    var trackedBuffers:[MTLBuffer]{(buffer.map{[$0]} ?? [])+scratchIndices.compactMap{$0}+scratchArgs.compactMap{$0}}
+    func close(){sourceMailbox.close()}
     private var count=0
-    private var bounds=[V8CellID:(SIMD3<Float>,Float)]()
+    private var bounds=[V8CellID:(revision:String,center:SIMD3<Float>,radius:Float)]()
     private(set) var error:String?
     private(set) var opened=false
     private(set) var openFailure:String?
@@ -106,21 +121,17 @@ final class V8BoroughRenderer {
         }
         command.commit()
     }
-    func prepare(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,frameSlot:Int,reserveGPU:((Int)->(() -> Void)?)?=nil)->Draw? {
+    func prepare(device:MTLDevice,command:MTLCommandBuffer,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,frameSlot:Int,reserveGPU:((Int)->(() -> Void)?)?=nil,
+                 epoch:UInt64?=nil,readHints:V15StreamReadHints = .init())->Draw? {
+        sourcePending=false
         func allocate(_ bytes:Int,_ make:()->MTLBuffer?)->MTLBuffer?{
             let finish:(() -> Void)?
             if let reserveGPU{guard let admitted=reserveGPU(bytes) else{return nil};finish=admitted}else{finish=nil}
             defer{finish?()}
             return make()
         }
-        let cx=Int32(floor(Double(params.x)/256)),cz=Int32(floor(Double(params.y)/256))
-        var demands=[V8LineStore.Demand]()
-        let radius=pressure>=2 ? 1:pressure==1 ? 3:4
-        for x in -radius...radius {for z in -radius...radius {
-            let d=max(abs(x),abs(z))
-            demands.append(.init(id:V8CellID(x:cx+Int32(x),z:cz+Int32(z)),priority:d<=1 ? 1:d<=3 ? 2:3))
-        }}
-        let snapshot=store.reconcile(demands,trim:pressure>=2)
+        let demands=demandCache.demands(x:Double(params.x),z:Double(params.y),pressure:pressure)
+        let snapshot=store.reconcile(demands,trim:pressure>=2,readHints:readHints)
         cpuBytes=snapshot.bytes;pending=snapshot.pending;error=snapshot.error
         opened=snapshot.opened;openFailure=snapshot.openFailure
         let current=Set(snapshot.chunks.map(\.id))
@@ -128,7 +139,7 @@ final class V8BoroughRenderer {
         let frustum=V8ViewFrustum(params:params,mode:mode)
         var visible=[V8LineChunk]()
         for chunk in snapshot.chunks where !chunk.vertices.isEmpty {
-            if bounds[chunk.id]==nil {
+            if bounds[chunk.id]?.revision != chunk.revision {
                 var lo=SIMD3<Float>(repeating:.greatestFiniteMagnitude),hi = -lo
                 for i in stride(from:0,to:chunk.vertices.count,by:4) {
                     let a=chunk.vertices[i],b=chunk.vertices[i+1]
@@ -136,24 +147,62 @@ final class V8BoroughRenderer {
                     let extent=SIMD3<Float>(repeating:simd_length(SIMD3(b.x,b.y,b.z))*0.5)
                     lo=simd_min(lo,center-extent);hi=simd_max(hi,center+extent)
                 }
-                bounds[chunk.id]=((lo+hi)*0.5,simd_length(hi-lo)*0.5)
+                bounds[chunk.id]=(chunk.revision,(lo+hi)*0.5,simd_length(hi-lo)*0.5)
             }
-            if let b=bounds[chunk.id],frustum.intersects(center:b.0,radius:b.1){visible.append(chunk)}
+            if let b=bounds[chunk.id],frustum.intersects(center:b.center,radius:b.radius){visible.append(chunk)}
         }
-        let ids=Set(visible.map(\.id))
-        if ids != previous {
-            var seen=Set<UInt32>(),vertices=[SIMD4<Float>]()
-            for chunk in visible {for i in stride(from:0,to:chunk.vertices.count,by:4) {
-                if seen.insert(UInt32(chunk.vertices[i+2].x)).inserted {vertices.append(contentsOf:chunk.vertices[i..<i+4])}
-            }}
-            if vertices.isEmpty {buffer=nil;count=0;previous=ids}
-            else {
-                let next=vertices.withUnsafeBufferPointer{p -> MTLBuffer? in
+        let key=V15BoroughSourceKey(visible)
+        if let epoch{
+            if let reply=sourceMailbox.take(){
+                // A changed visibility set or world epoch is not the
+                // same immutable source generation. Drop stale replies.
+                if reply.key==key && reply.epoch==epoch{
+                    guard reply.succeeded else{error="Borough GPU allocation failed";return nil}
+                    buffer=reply.buffer;count=reply.count;previous=reply.key;sourceEpoch=epoch
+                    // Keep the reservation until the render owner has
+                    // published this buffer into the current generation.
+                    withExtendedLifetime(reply.reservation){}
+                }
+            }
+            if previous != key || sourceEpoch != epoch{
+                if visible.isEmpty{
+                    buffer=nil;count=0;previous=key;sourceEpoch=epoch
+                }else{
+                    if !sourceMailbox.busy{
+                        let bytes=visible.reduce(0){$0+$1.residentBytes}
+                        // Input retention, deduplication array and output
+                        // Metal storage. This is a bounded estimate, not RSS.
+                        let charge=max(1,bytes*3)
+                        let finish:(() -> Void)?
+                        if let reserveGPU{finish=reserveGPU(charge)}else{finish={}}
+                        guard let finish else{error="Borough GPU allocation failed";return nil}
+                        let lease=V15PrimaryAllocationLease(finish)
+                        let admitted=sourceMailbox.start(on:sourceQueue){
+                            let vertices=V15BoroughSourceAssembly.build(visible)
+                            let next=vertices.withUnsafeBufferPointer{p->MTLBuffer? in
+                                guard let base=p.baseAddress,!p.isEmpty else{return nil}
+                                return device.makeBuffer(bytes:base,length:p.count*16,options:.storageModeShared)
+                            }
+                            return .init(key:key,epoch:epoch,buffer:next,count:vertices.count/4,
+                                succeeded:vertices.isEmpty || next != nil,reservation:lease)
+                        }
+                        if !admitted{error="Borough GPU allocation failed";return nil}
+                    }
+                    // Never use a different source set as if it were the
+                    // current frustum selection. Caller polls next draw.
+                    sourcePending=true;return nil
+                }
+            }
+        }else if previous != key{
+            let vertices=V15BoroughSourceAssembly.build(visible)
+            if vertices.isEmpty{buffer=nil;count=0;previous=key}
+            else{
+                let next=vertices.withUnsafeBufferPointer{p->MTLBuffer? in
                     guard let base=p.baseAddress else{return nil}
                     return allocate(p.count*16){device.makeBuffer(bytes:base,length:p.count*16,options:.storageModeShared)}
                 }
-                if let next {buffer=next;count=vertices.count/4;previous=ids}
-                else {error="Borough GPU allocation failed";return nil}
+                guard let next else{error="Borough GPU allocation failed";return nil}
+                buffer=next;count=vertices.count/4;previous=key
             }
         }
         gpuBytes=(buffer?.length ?? 0)+scratchIndices.compactMap{$0}.reduce(0){$0+$1.length}+scratchArgs.compactMap{$0}.reduce(0){$0+$1.length}

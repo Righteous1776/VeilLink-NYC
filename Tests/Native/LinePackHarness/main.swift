@@ -287,3 +287,45 @@ do{
     precondition(!street.needsMaterial && street.materialTableBytes==0 && street.materialIDBytes==0)
 }
 print("V15 MESH shared descriptor table generation and exact reservation PASS")
+
+
+// Coarse demand memoization is identical to the old square-ring enumeration,
+// including negative boundaries and trim; invalid coordinates fail closed.
+do{
+    var cache=V15CoarseDemandCache()
+    func old(_ x:Double,_ z:Double,_ pressure:UInt32)->[V8LineStore.Demand]{
+        let cx=Int32(floor(x/256)),cz=Int32(floor(z/256))
+        let radius=pressure>=2 ? 1:pressure==1 ? 3:4
+        var result=[V8LineStore.Demand]()
+        for dx in -radius...radius{for dz in -radius...radius{
+            let d=max(abs(dx),abs(dz))
+            result.append(.init(id:.init(x:cx+Int32(dx),z:cz+Int32(dz)),priority:d<=1 ? 1:d<=3 ? 2:3))
+        }}
+        return result
+    }
+    for x in [-512.01,-256,-0.01,0,255.99,256,999999]{
+        for p in [UInt32(0),1,2,3]{
+            precondition(cache.demands(x:x,z:-x,pressure:p)==old(x,-x,p))
+        }
+    }
+    let first=cache.demands(x:10,z:10,pressure:0)
+    let hits=cache.hits
+    for i in 0..<120{precondition(cache.demands(x:10+Double(i),z:10,pressure:0)==first)}
+    precondition(cache.hits==hits+120)
+    precondition(cache.demands(x:.nan,z:0,pressure:0).isEmpty)
+}
+do{
+    func record(_ id:UInt32,_ tag:Float)->[SIMD4<Float>]{
+        [SIMD4(tag,0,0,0),SIMD4(1,2,3,0),SIMD4(Float(id),0,0,0),.zero]
+    }
+    let a=V8LineChunk(id:.init(x:0,z:0),vertices:record(1,10)+record(2,20),revision:"a")
+    let b=V8LineChunk(id:.init(x:1,z:0),vertices:record(2,99)+record(3,30),revision:"b")
+    let changed=V8LineChunk(id:a.id,vertices:a.vertices,revision:"new")
+    precondition(V15BoroughSourceAssembly.build([a,b])==record(1,10)+record(2,20)+record(3,30))
+    precondition(V15BoroughSourceAssembly.build([b,a])==record(2,99)+record(3,30)+record(1,10))
+    precondition(V15BoroughSourceAssembly.build([]).isEmpty)
+    precondition(V15BoroughSourceKey([a,b]) != V15BoroughSourceKey([b,a]))
+    precondition(V15BoroughSourceKey([a,b]) != V15BoroughSourceKey([changed,b]))
+    precondition(V15BoroughSourceKey([a,b]) == V15BoroughSourceKey([a,b]))
+}
+print("V15 COARSE exact coverage memoization, ordered borough source identity and dedup PASS")

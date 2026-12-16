@@ -1031,3 +1031,59 @@ struct V15MeshTableKey:Hashable{
     let layer:V15MeshUploadLayer
     let revision:String
 }
+
+
+/// Exact 256 m demand reuse for the existing outer terrain/borough ring.
+/// Independent of render position within the cell; no coverage change.
+struct V15CoarseDemandCache {
+    private struct Key:Equatable{
+        let x,z:Int32
+        let pressure:UInt32
+    }
+    private var key:Key?
+    private var cached=[V8LineStore.Demand]()
+    private(set) var hits:UInt64=0
+    private(set) var rebuilds:UInt64=0
+    mutating func demands(x:Double,z:Double,pressure:UInt32)->[V8LineStore.Demand]{
+        guard x.isFinite,z.isFinite,abs(x)<=1_000_000,abs(z)<=1_000_000 else{
+            key=nil;cached=[];return []
+        }
+        let next=Key(x:Int32(floor(x/256)),z:Int32(floor(z/256)),pressure:pressure)
+        if key==next{hits &+= 1;return cached}
+        let radius=pressure>=2 ? 1:pressure==1 ? 3:4
+        var result=[V8LineStore.Demand]()
+        result.reserveCapacity((radius*2+1)*(radius*2+1))
+        for dx in -radius...radius{for dz in -radius...radius{
+            let distance=max(abs(dx),abs(dz))
+            result.append(.init(id:.init(x:next.x+Int32(dx),z:next.z+Int32(dz)),
+                priority:distance<=1 ? 1:distance<=3 ? 2:3))
+        }}
+        key=next;cached=result;rebuilds &+= 1
+        return result
+    }
+}
+
+/// Original borough four-vector records, deduplicated in first-occurrence
+/// order. Identity includes exact ordered cell revisions; stale geometry
+/// cannot be reused when a pack is reopened or replaced.
+struct V15BoroughSourceKey:Equatable {
+    struct Cell:Equatable{let id:V8CellID;let revision:String}
+    let cells:[Cell]
+    init(_ chunks:[V8LineChunk]){cells=chunks.map{.init(id:$0.id,revision:$0.revision)}}
+}
+enum V15BoroughSourceAssembly {
+    static func build(_ chunks:[V8LineChunk])->[SIMD4<Float>]{
+        var seen=Set<UInt32>(),records=[SIMD4<Float>]()
+        for chunk in chunks{
+            for i in stride(from:0,to:chunk.vertices.count,by:4){
+                if seen.insert(UInt32(chunk.vertices[i+2].x)).inserted{
+                    records.append(chunk.vertices[i])
+                    records.append(chunk.vertices[i+1])
+                    records.append(chunk.vertices[i+2])
+                    records.append(chunk.vertices[i+3])
+                }
+            }
+        }
+        return records
+    }
+}

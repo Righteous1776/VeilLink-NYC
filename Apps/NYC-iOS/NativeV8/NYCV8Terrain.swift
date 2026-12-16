@@ -6,6 +6,9 @@ import simd
 /// Rendering only: separate from the current Manhattan physics ground.
 final class V8TerrainRenderer {
     private let store:V8LineStore
+    private var demandCache=V15CoarseDemandCache()
+    private var revisions=[V8CellID:String]()
+    var trackedBuffers:[MTLBuffer]{Array(buffers.values)+Array(attributeBuffers.values)+materials.trackedBuffers}
     private var buffers=[V8CellID:MTLBuffer]()
     private var attributeBuffers=[V8CellID:MTLBuffer]()
     private let materials=V11MaterialBinding()
@@ -19,21 +22,22 @@ final class V8TerrainRenderer {
     private(set) var activeReady=false
     private(set) var expectedTriangles=0
     init(directory:URL,reserve:((Int)->V8StreamPermit?)?=nil){store=V8LineStore(directory:directory,budget:24*1024*1024,kind:.terrain,reserve:reserve)}
-    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,staticPipeline:MTLRenderPipelineState,attributePipeline:MTLRenderPipelineState,materialPipeline:MTLRenderPipelineState,reserveGPU:((Int)->(() -> Void)?)?=nil)->Int {
-        let cx=Int32(floor(Double(params.x)/256)),cz=Int32(floor(Double(params.y)/256))
-        let radius=pressure>=2 ? 1:pressure==1 ? 3:4
-        var demands=[V8LineStore.Demand]()
-        for x in -radius...radius {for z in -radius...radius {
-            let distance=max(abs(x),abs(z))
-            demands.append(.init(id:V8CellID(x:cx+Int32(x),z:cz+Int32(z)),priority:distance<=1 ? 1:distance<=3 ? 2:3))
-        }}
-        let snap=store.reconcile(demands,trim:pressure>=2)
+    func draw(device:MTLDevice,encoder:MTLRenderCommandEncoder,params:SIMD4<Float>,mode:SIMD4<Float>,pressure:UInt32,staticPipeline:MTLRenderPipelineState,attributePipeline:MTLRenderPipelineState,materialPipeline:MTLRenderPipelineState,reserveGPU:((Int)->(() -> Void)?)?=nil,
+              readHints:V15StreamReadHints = .init())->Int {
+        let demands=demandCache.demands(x:Double(params.x),z:Double(params.y),pressure:pressure)
+        let snap=store.reconcile(demands,trim:pressure>=2,readHints:readHints)
         error=snap.error;cpuBytes=snap.bytes;pending=snap.pending
         opened=snap.opened;openFailure=snap.openFailure;activeReady=snap.activeReady
         expectedTriangles=snap.chunks.reduce(0){$0+$1.vertices.count/3}
         let current=Set(snap.chunks.map(\.id))
         buffers=buffers.filter{current.contains($0.key)}
         attributeBuffers=attributeBuffers.filter{current.contains($0.key)}
+        revisions=revisions.filter{current.contains($0.key)}
+        let changed=snap.chunks.filter{chunk in revisions[chunk.id].map{$0 != chunk.revision} == true}
+        if !changed.isEmpty{
+            for chunk in changed{buffers.removeValue(forKey:chunk.id);attributeBuffers.removeValue(forKey:chunk.id);revisions.removeValue(forKey:chunk.id)}
+            materials.clear()
+        }
         materials.retain(current)
         var total=0
         libertyTriangles=0
@@ -73,6 +77,7 @@ final class V8TerrainRenderer {
             encoder.setVertexBytes(&origin,length:8,index:2)
             encoder.setVertexBytes(&m,length:16,index:3)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:chunk.vertices.count)
+            revisions[chunk.id]=chunk.revision
             total += chunk.vertices.count/3
             if diagnose && chunk.id.x == -5 && chunk.id.z == 34 {
                 // Only count drawn landmark surface materials inside its

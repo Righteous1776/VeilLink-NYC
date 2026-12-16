@@ -3346,6 +3346,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         buffers.append(contentsOf:staticMaterials.trackedBuffers);buffers.append(contentsOf:sceneryMaterials.trackedBuffers)
         if let massBuffer{buffers.append(massBuffer)}
         if let skylineBuffer{buffers.append(skylineBuffer)}
+        if let terrainRenderer{buffers.append(contentsOf:terrainRenderer.trackedBuffers)}
+        if let boroughRenderer{buffers.append(contentsOf:boroughRenderer.trackedBuffers)}
         if let interiorBuffer{buffers.append(interiorBuffer)}
         return buffers.map{.init(object:$0 as AnyObject,bytes:$0.length)}+(sedanPilot?.trackedResources ?? [])+(mobilityPilot?.renderer.trackedResources ?? [])+(trafficTaxi?.trackedResources ?? [])+(trafficBus?.trackedResources ?? [])+(trafficSedan?.trackedResources ?? [])+(trafficSUV?.trackedResources ?? [])+roadFleetRenderers.values.flatMap{$0.renderer.trackedResources}+(streetMaterials?.trackedResources ?? [])+(furnitureRenderer?.trackedResources ?? [])+(cafeCounter?.resources ?? [])+parkingRenderLane.trackedResources
     }
@@ -3547,7 +3549,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     dynamicVehicleSlot.close();dynamicVehicleRoot=nil;dynamicVehicleLibrary=nil;dropDynamicVehicle();trafficTaxi=nil;trafficBus=nil;trafficSedan=nil;trafficSUV=nil;roadFleetRenderers.removeAll()
                     parkingRenderLane.close()
                     lineStore=nil;staticStore=nil;sceneryStore=nil;streetStore=nil;skylineStore=nil
-                    terrainRenderer=nil;boroughRenderer=nil;treeRenderer=nil;personRenderer=nil;actorRenderer=nil;sedanPilot=nil;mobilityPilot=nil;furnitureRenderer=nil;streetLights=nil
+                    boroughRenderer?.close();terrainRenderer=nil;boroughRenderer=nil;treeRenderer=nil;personRenderer=nil;actorRenderer=nil;sedanPilot=nil;mobilityPilot=nil;furnitureRenderer=nil;streetLights=nil
                     massingMailbox.close();meshUploadMailbox.close()
                     massBuffer=nil;skylineBuffer=nil;streetBuffers.removeAll();sceneryBuffers.removeAll();staticBuffers.removeAll()
                     staticAttributeBuffers.removeAll();sceneryAttributeBuffers.removeAll();staticMaterials.clear();sceneryMaterials.clear()
@@ -4613,7 +4615,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.storeAction = .store
         pass.depthAttachment.clearDepth=1
-        let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel,frameSlot:scene.slot,reserveGPU:reserveAllocation)
+        let boroughDraw=boroughRenderer?.prepare(device:device,command:command,params:params,mode:cameraMode,pressure:pressureLevel,frameSlot:scene.slot,reserveGPU:reserveAllocation,epoch:separateSimulation ? frameEpoch:nil,readHints:farReadHints)
+        if boroughRenderer?.sourcePending==true{
+            startupBlocked("waiting exact borough source")
+            model.frameGovernor.skipRetryTick();return
+        }
         if allocationDeferred{deferResourceFrame(now:now,urgent:false);return}
         // The same simulation snapshot and authored joint overrides feed both
         // the caster and the visible mesh; never publish a mismatched frame.
@@ -4904,7 +4910,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 meshDraws+=1;streetTriangles+=frontage.triangles
             }
         }else{marketFrontageCache.clear()}
-        let terrainTriangles=terrainRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel,staticPipeline:staticPipeline,attributePipeline:attributePipeline,materialPipeline:materialPipeline,reserveGPU:reserveAllocation) ?? 0
+        let terrainTriangles=terrainRenderer?.draw(device:device,encoder:encoder,params:params,mode:cameraMode,pressure:pressureLevel,staticPipeline:staticPipeline,attributePipeline:attributePipeline,materialPipeline:materialPipeline,reserveGPU:reserveAllocation,readHints:farReadHints) ?? 0
         encoder.setRenderPipelineState(staticPipeline)
         // Original harbor plane at y=-2.2; draw only observer-local portion.
         // Source-scale analytic waves; no shoreline geometry or physics change.
