@@ -72,6 +72,7 @@ final class V15RegionalJointOwner {
         let epoch,generation:UInt64
         let cells:[CellSummary]
         let cpuBytes,nativeBytes,gpuBytes:UInt64
+        let reusedGPUBytes:UInt64
         let peakBytes:UInt64
         let sourceIdentity:String
         var keys:Set<Key>{Set(cells.map(\.key))}
@@ -96,7 +97,7 @@ final class V15RegionalJointOwner {
         let visual:Visual
         let native:V15RegionalNativeStage
         let cells:[GPUCell]
-        let cpuBytes,gpuBytes,peakBytes:UInt64
+        let cpuBytes,gpuBytes,peakBytes,reusedGPUBytes:UInt64
         let identity:String
     }
     /// Metadata may outlive a request, but the owner revokes its payload
@@ -133,7 +134,11 @@ final class V15RegionalJointOwner {
     private(set) var generation:UInt64=0
     private var sequence:UInt64=0
     private var frameSequence:UInt64=0
-    private var frames=[UInt64:UInt64]()
+    private struct Flight {
+        let generation:UInt64
+        var command:MTLCommandBuffer?
+    }
+    private var frames=[UInt64:Flight]()
     private var pending:Request?
     private(set) var suspended=false
     private(set) var stopped=false
@@ -177,7 +182,7 @@ final class V15RegionalJointOwner {
     /// The old CPU payload is charged by existing catalog preparation;
     /// old native allocations and old GPU residency remain charged.
     private static func prepare(_ request:Request,previous:Visual?,oldNative:UInt64,oldGPU:UInt64,
-        catalog:Catalog,device:MTLDevice,budget:UInt64)throws->Prepared{
+        oldCells:[GPUCell],catalog:Catalog,device:MTLDevice,budget:UInt64)throws->Prepared{
         guard budget>0,budget<=maximumBudget else{throw Failure.budget}
         let visual=try catalog.prepareConnected(keys:request.keys,previous:previous,budget:Int(budget))
         let contact=try catalog.prepareContactCandidates(visual,budget:Int(budget))
@@ -191,9 +196,23 @@ final class V15RegionalJointOwner {
         var accounted=native.peakAccountedBytes
         var peak=accounted
         var gpuBytes:UInt64=0
-        func upload(_ data:Data)throws->Buffer{
+        var reusedGPUBytes:UInt64=0
+        let prior=Dictionary(uniqueKeysWithValues:oldCells.map{($0.key,$0)})
+        func upload(_ data:Data,reuse:Buffer?=nil)throws->Buffer{
             guard !data.isEmpty else{throw Failure.identity}
             let raw=UInt64(data.count)
+            var hashWorkspace=accounted
+            try charge(raw,to:&hashWorkspace,limit:budget)
+            peak=max(peak,hashWorkspace)
+            let digest=sha(data)
+            // The old allocation is already charged in oldGPU. Reuse only
+            // the identical byte stream in the same source cell/role.
+            if let reuse,reuse.receipt.sha256==digest,reuse.receipt.bytes==data.count,
+               reuse.object.length==data.count,UInt64(reuse.object.allocatedSize)==reuse.receipt.allocated{
+                try charge(reuse.receipt.allocated,to:&gpuBytes,limit:budget)
+                try charge(reuse.receipt.allocated,to:&reusedGPUBytes,limit:budget)
+                return reuse
+            }
             let allowance=raw+65536
             var reserved=accounted
             try charge(allowance,to:&reserved,limit:budget)
@@ -209,23 +228,28 @@ final class V15RegionalJointOwner {
             guard actual>=raw,actual<=allowance else{throw Failure.budget}
             try charge(actual,to:&accounted,limit:budget)
             try charge(actual,to:&gpuBytes,limit:budget)
-            return .init(object:object,receipt:.init(bytes:data.count,allocated:actual,sha256:sha(data)))
+            return .init(object:object,receipt:.init(bytes:data.count,allocated:actual,sha256:digest))
         }
         var cells=[GPUCell]()
         for cell in visual.visual.cells{
             guard let binding=nativeReceipts[cell.key],
                   cell.terrain.triangleCount==binding.terrainTriangles,
                   cell.roadReceipt.contactCandidates==binding.roadTriangles else{throw Failure.identity}
-            let tv=try cell.terrain.vertices.withUnsafeBufferPointer{try upload(Data(buffer:$0))}
-            let ti=try cell.terrain.indices.withUnsafeBufferPointer{try upload(Data(buffer:$0))}
+            let old=prior[cell.key].flatMap{$0.contact==binding ? $0:nil}
+            let tv=try cell.terrain.vertices.withUnsafeBufferPointer{try upload(Data(buffer:$0),reuse:old?.terrainVertices)}
+            let ti=try cell.terrain.indices.withUnsafeBufferPointer{try upload(Data(buffer:$0),reuse:old?.terrainIndices)}
             var road=[RoadPage]()
-            for page in cell.road{
-                let row=try RoadPage(vertices:upload(page.vertices),indices:upload(page.indices),
-                    faces:upload(page.faces),materials:upload(page.materials),triangles:page.triangles)
+            for (index,page) in cell.road.enumerated(){
+                let previous=old.flatMap{index<$0.road.count && $0.road[index].triangles==page.triangles ? $0.road[index]:nil}
+                let row=try RoadPage(vertices:upload(page.vertices,reuse:previous?.vertices),
+                    indices:upload(page.indices,reuse:previous?.indices),
+                    faces:upload(page.faces,reuse:previous?.faces),
+                    materials:upload(page.materials,reuse:previous?.materials),triangles:page.triangles)
                 road.append(row)
             }
-            let fv=try upload(cell.foundation.vertices)
-            let fi=cell.foundation.indices.isEmpty ? nil:try upload(cell.foundation.indices)
+            let fv=try upload(cell.foundation.vertices,reuse:old?.foundationVertices)
+            let fi=cell.foundation.indices.isEmpty ? nil:try upload(cell.foundation.indices,
+                reuse:old?.foundationMode==cell.foundation.mode ? old?.foundationIndices:nil)
             guard road.count==cell.roadReceipt.pageCount,
                   road.reduce(0,{$0+$1.triangles})==cell.roadReceipt.triangles,
                   (fi==nil)==(cell.foundation.mode == .raw) else{throw Failure.identity}
@@ -247,7 +271,7 @@ final class V15RegionalJointOwner {
         let combined=sha(Data(cells.map(\.visualSHA256).joined(separator:"\n").utf8))
         return Prepared(request:request,payload:.init(visual:visual,native:native,cells:cells,
             cpuBytes:UInt64(visual.visual.retainedBytes),gpuBytes:gpuBytes,
-            peakBytes:peak,identity:combined))
+            peakBytes:peak,reusedGPUBytes:reusedGPUBytes,identity:combined))
     }
     // Synchronous exclusive-owner candidate entry; production worker
     // admission must preserve this single-staging contract.
@@ -256,7 +280,7 @@ final class V15RegionalJointOwner {
         guard prepared==nil else{throw Failure.busy}
         let value=try Self.prepare(demand.request,previous:previous,
             oldNative:snapshot?.nativeBytes ?? 0,oldGPU:snapshot?.gpuBytes ?? 0,
-            catalog:catalog,device:device,budget:budget)
+            oldCells:liveCells,catalog:catalog,device:device,budget:budget)
         prepared=value
         return value
     }
@@ -304,7 +328,7 @@ final class V15RegionalJointOwner {
             visualSHA256:$0.visualSHA256,triangles:$0.triangles,bytes:$0.bytes)}
         let next=Snapshot(epoch:epoch,generation:generation+1,cells:summaries,
             cpuBytes:payload.cpuBytes,nativeBytes:nativeBytes,gpuBytes:payload.gpuBytes,
-            peakBytes:payload.peakBytes,sourceIdentity:payload.identity)
+            reusedGPUBytes:payload.reusedGPUBytes,peakBytes:payload.peakBytes,sourceIdentity:payload.identity)
         if !incoming.isEmpty || !retiring.isEmpty{
             guard payload.native.commitDiagnosticResidency(to:world,bridge:bridge,epoch:epoch,
                 baseRevision:bridge.surveyedRevision,incoming:incoming,retiring:retiring,
@@ -322,23 +346,48 @@ final class V15RegionalJointOwner {
     func acquireFrame()->FrameLease?{
         guard !stopped,!suspended,let snapshot,snapshot.epoch==epoch,
               frames.count<Self.maximumFrames,frameSequence<UInt64.max else{return nil}
-        frameSequence+=1;frames[frameSequence]=snapshot.generation
+        frameSequence+=1;frames[frameSequence] = .init(generation:snapshot.generation,command:nil)
         return .init(owner:identity,token:frameSequence,snapshot:snapshot)
     }
     /// Borrow live buffers only under a current lease. The closure must
     /// not retain buffer objects outside encoding; the command buffer
     /// retains GPU resources until the matching completion is delivered.
     @discardableResult func withFrameCells(_ lease:FrameLease,_ encode:([GPUCell])->Void)->Bool{
-        guard lease.owner==identity,frames[lease.token]==generation,
-              lease.snapshot.generation==generation else{return false}
+        guard !stopped,!suspended,lease.owner==identity,
+              let flight=frames[lease.token],flight.generation==generation,flight.command==nil,
+              lease.snapshot.generation==generation,lease.snapshot.epoch==epoch else{return false}
         encode(liveCells);return true
     }
     func verifiesCurrentGPU()->Bool{
         guard !stopped,!suspended,let snapshot,snapshot.epoch==epoch,!liveCells.isEmpty else{return false}
         return liveCells.allSatisfy{$0.verifies()}
     }
+    /// Bind the lease to the actual command buffer before submitting.
+    /// The owner retains the command until its terminal state, so a
+    /// caller cannot retire geometry merely by reporting a token.
+    @discardableResult func submitFrame(_ lease:FrameLease,command:MTLCommandBuffer)->Bool{
+        guard !stopped,!suspended,lease.owner==identity,
+              var flight=frames[lease.token],flight.generation==generation,
+              flight.command==nil,lease.snapshot.epoch==epoch,
+              command.status == .notEnqueued,
+              command.commandQueue.device.registryID==device.registryID else{return false}
+        flight.command=command;frames[lease.token]=flight
+        command.commit()
+        return true
+    }
     @discardableResult func completeFrame(_ lease:FrameLease)->Bool{
-        guard lease.owner==identity,frames[lease.token]==lease.snapshot.generation else{return false}
+        guard lease.owner==identity,let flight=frames[lease.token],
+              flight.generation==lease.snapshot.generation else{return false}
+        if let command=flight.command{
+            guard command.status == .completed || command.status == .error else{return false}
+        }
+        frames.removeValue(forKey:lease.token);return true
+    }
+    /// An encoding failure can release a reservation only before the
+    /// command is submitted. Submitted commands require real retirement.
+    @discardableResult func abandonFrame(_ lease:FrameLease)->Bool{
+        guard lease.owner==identity,let flight=frames[lease.token],
+              flight.generation==lease.snapshot.generation,flight.command==nil else{return false}
         frames.removeValue(forKey:lease.token);return true
     }
     /// Lifecycle changes discard prepared requests, not committed native

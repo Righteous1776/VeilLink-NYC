@@ -401,6 +401,18 @@ do{
     print("V15_REGIONAL_V2_SWIFT_NATIVE_STAGE PASS cells=\(keys.count) triangles=\(contactBatch.totalGroundTriangles) nativeBytes=\(nativeBytes) peak=\(repeatStage.peakAccountedBytes) exactReplacement=true padPrecedence=false defaultActivation=false")
     guard let device=MTLCreateSystemDefaultDevice() else{throw Failure.missing}
     let owner=try V15RegionalJointOwner(catalog:catalog,device:device,epoch:1,budget:limit)
+    let renderer=try V15RegionalJointRenderer(device:device)
+    reject("render target pre-admission budget"){_=try V15RegionalJointRenderer(device:device,targetBudget:1)}
+    func drawJoint(_ layers:Set<V15RegionalJointRenderer.Layer>=Set(V15RegionalJointRenderer.Layer.allCases))throws->V15RegionalJointRenderer.FrameEvidence{
+        let submission=try renderer.submit(owner:owner,layers:layers)
+        check(owner.outstandingFrames==1,"actual Metal submission owns frame lease")
+        reject("second frame cannot overwrite active target"){_=try renderer.submit(owner:owner,layers:layers)}
+        submission.waitForDiagnostic()
+        let frame=try renderer.finish(submission)
+        check(owner.outstandingFrames==0 && frame.pixels.total>0,"actual completed frame retirement")
+        reject("duplicate GPU evidence completion"){_=try renderer.finish(submission)}
+        return frame
+    }
     let firstKey=merged.keys[0],secondKey=merged.keys[1]
     check(owner.request([inherited])==nil,"protected source request")
     check(owner.request([firstKey,firstKey])==nil,"duplicate demand")
@@ -430,10 +442,29 @@ do{
         check(!owner.withFrameCells(lease){_ in fatalError("retired lease") },"retired lease cannot borrow")
     }
     check(!owner.completeFrame(leases[0]),"duplicate completion rejected")
+    let actual=try renderer.submit(owner:owner)
+    reject("submitted GPU frame blocks native/visual replacement"){_=try owner.commit(second,occupied:[])}
+    actual.waitForDiagnostic()
+    let initialFrame=try renderer.finish(actual)
+    check(initialFrame.submitted.total==initial.triangles && initialFrame.perCell[firstKey,default:0]>0,
+          "initial resource rendered without alternate GPU upload")
     let joined=try owner.commit(second,occupied:[firstKey])
+    check(joined.reusedGPUBytes>0 && joined.reusedGPUBytes<=initial.gpuBytes,"unchanged shared buffers reused")
     check(joined.keys==keys && joined.generation==initial.generation+1 && joined.peakBytes<=limit &&
           joined.cells.first(where:{$0.key==firstKey})?.contact==initial.cells[0].contact,
           "shared occupied source native identity preserved")
+    let joinedFrame=try drawJoint()
+    check(joinedFrame.submitted.total==joined.triangles && joinedFrame.sourceIdentity==joined.sourceIdentity &&
+          joinedFrame.perCell.count==2 && joinedFrame.perCell.values.allSatisfy{$0>0},
+          "joint completed frame covers both actual source cells")
+    var separate=0
+    for layer in V15RegionalJointRenderer.Layer.allCases{
+        let frame=try drawJoint([layer])
+        check(frame.pixels[layer]>0 && frame.submitted[layer]>0 &&
+              frame.submitted.total==frame.submitted[layer],"isolated actual layer rasterization")
+        separate+=frame.submitted.total
+    }
+    check(separate==joined.triangles,"complete geometry submitted without simplification")
     let departure=try owner.prepare(owner.request([secondKey])!)
     reject("occupied departing cell cannot retire"){_=try owner.commit(departure,occupied:[firstKey])}
     check(owner.snapshot?.keys==keys,"blocked retirement unchanged")
@@ -450,6 +481,11 @@ do{
     check(final.epoch==2 && final.keys==keys && final.cells.map(\.contact)==joined.cells.map(\.contact),
           "cross-sector return exact source binding")
     check(owner.verifiesCurrentGPU(),"resident buffer parity")
+    let finalFrame=try drawJoint()
+    check(finalFrame.pixelSHA256==joinedFrame.pixelSHA256 &&
+          finalFrame.submitted==joinedFrame.submitted && finalFrame.perCell==joinedFrame.perCell,
+          "actual GPU pixel parity after cross-sector return and lifecycle")
+    print("V15_REGIONAL_JOINT_RENDER PASS triangles=\(finalFrame.submitted.total) pixels=\(finalFrame.pixels.total) sharedGPUBytes=\(final.reusedGPUBytes) targetBytes=\(finalFrame.targetBytes) sha256=\(finalFrame.pixelSHA256) realCommandFence=true returnParity=true defaultActivation=false")
     for cell in final.cells{
         let x=Double(cell.key.x)*64+32,z=Double(cell.key.z)*64+32
         check(owner.diagnosticGround(x:x,z:z)?.isFinite==true,"native ground in joint snapshot")
