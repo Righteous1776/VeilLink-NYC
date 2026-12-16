@@ -157,6 +157,21 @@ int nyc_world_set_air_cell(NYCWorld *world,int32_t x,int32_t z,const NYCAirObsta
 int nyc_world_set_complete_physics_cell(NYCWorld *world,int32_t x,int32_t z,
     const NYCObstacle *obstacles,uint32_t obstacleCount,const NYCGroundTriangle *ground,uint32_t groundCount,
     const NYCAirObstacle *air,uint32_t airCount,uint32_t surveyed);
+// Exact ordered surveyed terrain/road/pad partition. No inferred support
+// or automatic precedence. Existing highest-surface APIs remain unchanged.
+enum {NYC_SUPPORT_TERRAIN=1,NYC_SUPPORT_ROAD=2,NYC_SUPPORT_PAD=4};
+typedef struct {double terrain,road,pad;uint32_t mask;} NYCSupportLayers;
+typedef struct {double height;uint32_t layer,ordinal;} NYCSupportChoice;
+int nyc_world_set_layered_physics_cell(NYCWorld *world,int32_t x,int32_t z,
+    const NYCObstacle *obstacles,uint32_t obstacleCount,const NYCGroundTriangle *ground,uint32_t groundCount,
+    uint32_t terrainCount,uint32_t roadCount,uint32_t padCount,const NYCAirObstacle *air,uint32_t airCount);
+// Returns 1 for a resident layered cell, even when no triangle covers the
+// point; mask then equals zero. Output untouched for missing/legacy input.
+uint32_t nyc_world_support_layers(const NYCWorld *world,double x,double z,NYCSupportLayers *out);
+// Read-only bounded continuity selection. No actor lease, obstacle clearance,
+// movement or gameplay activation implied. Output untouched on failure.
+uint32_t nyc_world_resolve_support(const NYCWorld *world,double x,double z,double reference,
+    double maxRise,double maxDrop,uint32_t allowed,uint32_t preferred,NYCSupportChoice *out);
 // Read-only shelter: 0 exposed, 1 overhead solid mass, 2 unknown residency/invalid.
 uint32_t nyc_world_roof_cover(const NYCWorld *world,double x,double z,double eyeY);
 void nyc_world_reset_flight(NYCWorld *world,double heading);

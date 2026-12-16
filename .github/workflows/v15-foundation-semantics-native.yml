@@ -8,6 +8,8 @@ on:
     branches: [main]
     paths:
       - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalSupportAudit.swift'
+      - 'Engine/Native/World/NYCNativeCore.cpp'
+      - 'Engine/Native/Interop/NYCNativeCore.h'
       - 'Tests/Native/RegionalSupportAuditHarness/main.swift'
       - '.github/workflows/v15-foundation-semantics-native.yml'
   workflow_dispatch:

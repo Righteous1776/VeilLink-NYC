@@ -17,7 +17,7 @@ constexpr int capacity = NYC_TILE_CAPACITY;
 constexpr double cell = 64.0, worldLimit = 1000000.0, speed = 44.4444444444;
 constexpr double step = 1.0 / 60.0;
 constexpr double carRadius=1.05, walkRadius=.30, maxDriveSpeed=32.0;
-struct PhysicsCell { std::vector<NYCObstacle> boxes; std::vector<NYCGroundTriangle> ground; std::vector<NYCAirObstacle> air; bool airReady=false; bool surveyedGround=false; std::vector<std::vector<uint32_t>> groundBins; };
+struct PhysicsCell { std::vector<NYCObstacle> boxes; std::vector<NYCGroundTriangle> ground; std::vector<NYCAirObstacle> air; bool airReady=false; bool surveyedGround=false; bool layeredGround=false; uint32_t terrainEnd=0,roadEnd=0; std::vector<std::vector<uint32_t>> groundBins; };
 struct Slot { NYCTile tile{}; bool used=false; };
 struct Request { int x,z,priority; uint32_t state; };
 int tileIndex(double v) { return static_cast<int>(std::floor(v / cell)); }
@@ -335,6 +335,95 @@ extern "C" int nyc_world_set_surveyed_physics_cell(NYCWorld*w,int32_t x,int32_t 
 extern "C" int nyc_world_set_complete_physics_cell(NYCWorld*w,int32_t x,int32_t z,const NYCObstacle*o,uint32_t n,const NYCGroundTriangle*g,uint32_t m,const NYCAirObstacle*a,uint32_t k,uint32_t surveyed){
     if(surveyed>1)return 0;
     return setPhysicsCell(w,x,z,o,n,g,m,surveyed!=0,a,k,true);
+}
+// The layer partition is metadata over the original triangle stream.
+// No extra per-triangle arrays, copies, or changes to the legacy query.
+// All counts are checked before the existing atomic cell install.
+extern "C" int nyc_world_set_layered_physics_cell(NYCWorld*w,int32_t x,int32_t z,
+    const NYCObstacle*o,uint32_t n,const NYCGroundTriangle*g,uint32_t m,
+    uint32_t terrainCount,uint32_t roadCount,uint32_t padCount,const NYCAirObstacle*a,uint32_t k){
+    if(!terrainCount||terrainCount>m||roadCount>m-terrainCount||
+       padCount!=m-terrainCount-roadCount)return 0;
+    if(!setPhysicsCell(w,x,z,o,n,g,m,true,a,k,true))return 0;
+    auto&v=w->physics.find({x,z})->second;
+    v.layeredGround=true;v.terrainEnd=terrainCount;v.roadEnd=terrainCount+roadCount;
+    return 1;
+}
+namespace {
+bool layeredHeight(const NYCGroundTriangle&g,double x,double z,double&y){
+    const double ux=g.bx-g.ax,uz=g.bz-g.az,vx=g.cx-g.ax,vz=g.cz-g.az;
+    const double det=ux*vz-uz*vx;
+    if(std::abs(det)<1e-9)return false;
+    const double dx=x-g.ax,dz=z-g.az;
+    const double b=(dx*vz-dz*vx)/det,cc=(ux*dz-uz*dx)/det;
+    if(b < -1e-6 || cc < -1e-6 || b+cc > 1.000001)return false;
+    y=g.ay+b*(g.by-g.ay)+cc*(g.cy-g.ay);
+    return std::isfinite(y);
+}
+const PhysicsCell* layeredCell(const NYCWorld*w,double x,double z){
+    if(!w||!std::isfinite(x)||!std::isfinite(z)||
+       std::abs(x)>worldLimit||std::abs(z)>worldLimit)return nullptr;
+    const auto it=w->physics.find({tileIndex(x),tileIndex(z)});
+    if(it==w->physics.end()||!it->second.layeredGround||
+       !it->second.surveyedGround||!it->second.airReady)return nullptr;
+    return &it->second;
+}
+template<class Visit> void visitLayered(const PhysicsCell&v,double x,double z,Visit visit){
+    const auto&ids=v.groundBins[std::clamp(int((z-tileIndex(z)*cell)/8),0,7)*8+
+        std::clamp(int((x-tileIndex(x)*cell)/8),0,7)];
+    for(const auto index:ids){
+        double y=0;
+        if(!layeredHeight(v.ground[index],x,z,y))continue;
+        const uint32_t layer=index<v.terrainEnd?NYC_SUPPORT_TERRAIN:
+            index<v.roadEnd?NYC_SUPPORT_ROAD:NYC_SUPPORT_PAD;
+        visit(layer,index,y);
+    }
+}
+}
+extern "C" uint32_t nyc_world_support_layers(const NYCWorld*w,double x,double z,NYCSupportLayers*out){
+    if(!out)return 0;
+    const auto*v=layeredCell(w,x,z);
+    if(!v)return 0;
+    NYCSupportLayers result{};
+    visitLayered(*v,x,z,[&](uint32_t layer,uint32_t,double y){
+        double*height=layer==NYC_SUPPORT_TERRAIN?&result.terrain:
+            layer==NYC_SUPPORT_ROAD?&result.road:&result.pad;
+        if(!(result.mask&layer)||y>*height)*height=y;
+        result.mask|=layer;
+    });
+    *out=result;return 1;
+}
+extern "C" uint32_t nyc_world_resolve_support(const NYCWorld*w,double x,double z,
+    double reference,double maxRise,double maxDrop,uint32_t allowed,uint32_t preferred,NYCSupportChoice*out){
+    constexpr uint32_t all=NYC_SUPPORT_TERRAIN|NYC_SUPPORT_ROAD|NYC_SUPPORT_PAD;
+    if(!out||!std::isfinite(reference)||std::abs(reference)>10000||
+       !std::isfinite(maxRise)||!std::isfinite(maxDrop)||
+       maxRise<0||maxRise>2||maxDrop<0||maxDrop>2||
+       !allowed||(allowed&~all)||(preferred&&preferred!=NYC_SUPPORT_TERRAIN&&
+       preferred!=NYC_SUPPORT_ROAD&&preferred!=NYC_SUPPORT_PAD))return 0;
+    const auto*v=layeredCell(w,x,z);
+    if(!v)return 0;
+    NYCSupportChoice chosen{};
+    double best=std::numeric_limits<double>::infinity();
+    // Compare every intersecting triangle, not just the highest hit in
+    // each layer. A lower surface in the same layer may be reachable.
+    // Exact ties preserve prior layer, then road/terrain/pad, then ordinal.
+    const auto rank=[&](uint32_t layer){
+        return layer==preferred?0:layer==NYC_SUPPORT_ROAD?1:layer==NYC_SUPPORT_TERRAIN?2:3;
+    };
+    visitLayered(*v,x,z,[&](uint32_t layer,uint32_t index,double y){
+        if(!(layer&allowed))return;
+        const double delta=y-reference;
+        if(delta>maxRise+1e-8||delta< -maxDrop-1e-8)return;
+        const double error=std::abs(delta);
+        const bool tie=std::abs(error-best)<=1e-8;
+        if(!chosen.layer||error<best-1e-8||
+           (tie&&(rank(layer)<rank(chosen.layer)||(rank(layer)==rank(chosen.layer)&&index<chosen.ordinal)))){
+            chosen={y,layer,index};best=error;
+        }
+    });
+    if(!chosen.layer)return 0;
+    *out=chosen;return 1;
 }
 extern "C" int nyc_world_transfer_surveyed_cells(NYCWorld*destination,NYCWorld*staging,
                                                  const int32_t*coordinates,uint32_t count){

@@ -675,6 +675,45 @@ int main(){
         nyc_world_destroy(stage);nyc_world_destroy(live);
         std::cout<<"V15_SURVEYED_RESIDENCY_DELTA PASS atomic_replace_retire=true legacy_preserved=true no_world_step=true\n";
     }
+    // Layered support is independent of the existing highest-surface ABI.
+    // Include two elevations within the road layer, a high pad, and exact
+    // ties; verify continuity considers all original source triangles.
+    {
+        auto*live=nyc_world_create();auto*stage=nyc_world_create();assert(live&&stage);
+        std::vector<NYCGroundTriangle> rows;
+        auto square=[&](float y){
+            rows.push_back({0,y,0,0,y,64,64,y,0});
+            rows.push_back({64,y,0,0,y,64,64,y,64});
+        };
+        square(0);square(0.1f);square(2);square(5);
+        assert(nyc_world_set_layered_physics_cell(stage,0,0,nullptr,0,rows.data(),8,2,4,2,nullptr,0));
+        NYCSupportLayers layers{};
+        assert(nyc_world_support_layers(stage,10,10,&layers)&&layers.mask==7);
+        assert(layers.terrain==0&&layers.road==2&&layers.pad==5);
+        NYCSupportChoice selected{};
+        assert(nyc_world_resolve_support(stage,10,10,0.1,.35,.35,7,NYC_SUPPORT_ROAD,&selected));
+        assert(selected.layer==NYC_SUPPORT_ROAD&&std::abs(selected.height-.1)<1e-6&&selected.ordinal>=2&&selected.ordinal<4);
+        assert(nyc_world_resolve_support(stage,10,10,5,.35,.35,7,NYC_SUPPORT_PAD,&selected)&&selected.layer==NYC_SUPPORT_PAD);
+        const auto before=selected;
+        assert(!nyc_world_resolve_support(stage,10,10,0,.35,.35,NYC_SUPPORT_PAD,0,&selected));
+        assert(selected.height==before.height&&selected.ordinal==before.ordinal);
+        assert(!nyc_world_resolve_support(stage,10,10,0,3,.35,7,0,&selected));
+        assert(!nyc_world_resolve_support(stage,10,10,0,.35,.35,8,0,&selected));
+        assert(!nyc_world_resolve_support(stage,10,10,std::numeric_limits<double>::quiet_NaN(),.35,.35,7,0,&selected));
+        assert(!nyc_world_set_layered_physics_cell(stage,0,0,nullptr,0,rows.data(),8,2,5,2,nullptr,0));
+        assert(nyc_world_support_layers(stage,10,10,&layers)&&layers.pad==5);
+        double legacy=0;assert(nyc_world_actor_ground(stage,10,10,&legacy)==NYC_ACTOR_GROUND_SURVEYED&&legacy==5);
+        const int32_t key[]={0,0};
+        assert(nyc_world_transition_surveyed_cells(live,stage,key,1,nullptr,0));
+        assert(!nyc_world_support_layers(stage,10,10,&layers));
+        assert(nyc_world_support_layers(live,10,10,&layers)&&layers.mask==7);
+        assert(nyc_world_resolve_support(live,10,10,0,.35,.35,7,NYC_SUPPORT_TERRAIN,&selected)&&selected.layer==NYC_SUPPORT_TERRAIN);
+        assert(!nyc_world_support_layers(live,64,10,&layers));
+        assert(nyc_world_set_complete_physics_cell(live,0,0,nullptr,0,rows.data(),2,nullptr,0,1));
+        assert(!nyc_world_support_layers(live,10,10,&layers));
+        nyc_world_destroy(stage);nyc_world_destroy(live);
+        std::cout<<"V15_LAYERED_SUPPORT PASS native_partition=true bounded_continuity=true original_highest_unchanged=true\n";
+    }
     auto*roof=nyc_world_create();assert(roof);
     assert(nyc_world_roof_cover(roof,10,10,1.6)==2);
     auto ground=tileGround(0,0);

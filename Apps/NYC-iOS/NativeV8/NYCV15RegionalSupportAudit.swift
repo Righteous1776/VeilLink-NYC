@@ -36,6 +36,8 @@ enum V15RegionalSupportAudit {
         let padAboveBase,padBelowBase,padCoincident,padOnly:Int
         let maximumPadSeparation,maximumNativeDelta:Double
         let nonUpwardPads:Int
+        let layeredQueries,continuityQueries:Int
+        let maximumContinuityDelta:Double
         let combinedNativeAccepted:Bool
         let sourceSemanticSHA256,contactSHA256:String
         let padPrecedenceQualified:Bool
@@ -206,10 +208,16 @@ enum V15RegionalSupportAudit {
             guard install(base,key:key,world:baseline) else{throw Invalid.native}
             // Preserve original bytes. A rejection is recorded explicitly;
             // never flip a pad or substitute a flat support to make a pass.
-            let accepted=wrongWinding==0 && install(base+pad.triangles.map(\.native),key:key,world:combined)
+            let layered=base+pad.triangles.map(\.native)
+            let accepted=wrongWinding==0 && layered.withUnsafeBufferPointer{rows in
+                nyc_world_set_layered_physics_cell(combined,Int32(key.x),Int32(key.z),nil,0,
+                    rows.baseAddress,UInt32(rows.count),UInt32(terrain.triangles.count),
+                    UInt32(road.triangles.count),UInt32(pad.triangles.count),nil,0) != 0
+            }
             var masks=[Int](repeating:0,count:8)
             var above=0,below=0,same=0,only=0,known=0,unknown=0,nativeCount=0
-            var separation=0.0,nativeDelta=0.0
+            var separation=0.0,nativeDelta=0.0,continuityDelta=0.0
+            var layeredQueries=0,continuityQueries=0
             let points=probes([terrain,road,pad],key:key)
             for point in points{
                 let h=Heights(terrain:terrain.height(point),road:road.height(point),pad:pad.height(point))
@@ -220,6 +228,25 @@ enum V15RegionalSupportAudit {
                 if accepted{
                     nativeDelta=max(nativeDelta,try compare(native(combined,point),h.highest))
                     nativeCount+=1
+                    var result=NYCSupportLayers()
+                    guard nyc_world_support_layers(combined,point.x,point.z,&result) != 0,
+                          Int(result.mask)==h.coverageMask else{throw Invalid.reference}
+                    for (value,expected,bit) in [(result.terrain,h.terrain,1),(result.road,h.road,2),(result.pad,h.pad,4)]{
+                        nativeDelta=max(nativeDelta,try compare(result.mask&UInt32(bit) != 0 ? value:nil,expected))
+                        if let expected{
+                            // Probe continuity at each exact authored
+                            // support height, even when another layer
+                            // overlaps at a different elevation.
+                            var selected=NYCSupportChoice()
+                            guard nyc_world_resolve_support(combined,point.x,point.z,expected,
+                                0.35,0.35,7,UInt32(bit),&selected) != 0,
+                                selected.layer==UInt32(bit),
+                                abs(selected.height-expected)<=1e-6 else{throw Invalid.reference}
+                            continuityDelta=max(continuityDelta,abs(selected.height-expected))
+                            continuityQueries+=1
+                        }
+                    }
+                    layeredQueries+=1
                 }
                 if let p=h.pad{
                     if let b=h.base{
@@ -245,7 +272,8 @@ enum V15RegionalSupportAudit {
                 padGroups:platform.padGroups.count,probes:points.count,known:known,unknown:unknown,
                 nativeProbes:nativeCount,coverageMasks:masks,padAboveBase:above,padBelowBase:below,
                 padCoincident:same,padOnly:only,maximumPadSeparation:separation,maximumNativeDelta:nativeDelta,
-                nonUpwardPads:wrongWinding,combinedNativeAccepted:accepted,
+                nonUpwardPads:wrongWinding,layeredQueries:layeredQueries,continuityQueries:continuityQueries,
+                maximumContinuityDelta:continuityDelta,combinedNativeAccepted:accepted,
                 sourceSemanticSHA256:revision,contactSHA256:sha.finalize().map{String(format:"%02x",$0)}.joined(),
                 padPrecedenceQualified:false))
         }
