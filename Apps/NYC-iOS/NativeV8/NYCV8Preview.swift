@@ -3766,6 +3766,119 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     // These renderers have exclusive ownership until the main-thread
     // publication barrier. Their deferred loaders must not start on the
     // compiler lane or hold resource tickets while a view is suspended.
+    // The caller transfers sole ownership of these Metal objects after the
+    // same startup ticket and lifecycle barrier as the other renderer suite.
+    // Optional asset fallbacks, exact saved-family mask, and diagnostic-only
+    // pickup admission are identical to the former main-thread path.
+    private struct PreparedStartupVehicles {
+        let policy:V14AuthoredVehiclePolicy
+        let taxi,bus,sedan,suv:V14VehicleCandidateRenderer?
+        let mobilityPilot:(asset:V14MobilityPilot.Asset,renderer:V14VehicleCandidateRenderer)?
+        let sedanPilot:V14VehicleCandidateRenderer?
+        let fleet:[UInt32:V15RoadRuntimePack.Loaded]
+        let roadMask:UInt32
+    }
+    private static func prepareStartupVehicles(candidate:Bool,arguments:[String],
+        continuation:V12CheckpointState?,directory:URL,device:MTLDevice,library:MTLLibrary,
+        depthFormat:MTLPixelFormat,reserveBootstrap:((Int)->(() -> Void)?)?,
+        journal:V8RuntimeJournal,ticket:PipelineTicket)throws->PreparedStartupVehicles {
+        let policy=V14AuthoredVehiclePolicy.inspect(candidate:candidate,args:arguments,directory:directory)
+        journal.record("v14AssetDiscovery","automatic=\(policy.automatic) dynamic=\(policy.dynamic) traffic=\(policy.traffic) present=\(policy.available.sorted().joined(separator:","))")
+        var trafficTaxi:V14VehicleCandidateRenderer?
+        var trafficBus:V14VehicleCandidateRenderer?
+        var trafficSedan:V14VehicleCandidateRenderer?
+        var trafficSUV:V14VehicleCandidateRenderer?
+        var mobilityPilot:(asset:V14MobilityPilot.Asset,renderer:V14VehicleCandidateRenderer)?
+        var sedanPilot:V14VehicleCandidateRenderer?
+        var roadFleetRenderers=[UInt32:V15RoadRuntimePack.Loaded]()
+        try ticket.check()
+        if policy.traffic{
+            let trafficRoot=directory.appendingPathComponent("V14TrafficLOD2",isDirectory:true)
+            try ticket.check()
+            if policy.available.contains("taxi:2"){
+                do{trafficTaxi=try V14MobilityPilot.openLOD2(vehicle:"yellow-taxi",root:trafficRoot,device:device,library:library,depth:depthFormat,reserve:reserveBootstrap)}
+                catch{journal.record("v14Traffic","taxi fallback: "+String(describing:error))}
+            }
+            try ticket.check()
+            if policy.available.contains("bus:2"){
+                do{trafficBus=try V14MobilityPilot.openLOD2(vehicle:"city-bus",root:trafficRoot,device:device,library:library,depth:depthFormat,reserve:reserveBootstrap)}
+                catch{journal.record("v14Traffic","bus fallback: "+String(describing:error))}
+            }
+            try ticket.check()
+            if policy.available.contains("sedan:2"){
+                do{trafficSedan=try V14MobilityPilot.openLOD2(vehicle:"family-sedan",root:directory.appendingPathComponent("V14VehicleLOD2",isDirectory:true),device:device,library:library,depth:depthFormat,reserve:reserveBootstrap)}
+                catch{journal.record("v14Traffic","sedan fallback: "+String(describing:error))}
+            }
+            try ticket.check()
+            if policy.available.contains("suv:2"){
+                do{trafficSUV=try V14MobilityPilot.openLOD2(vehicle:"suv",root:directory.appendingPathComponent("V14SUVLOD2",isDirectory:true),device:device,library:library,depth:depthFormat,reserve:reserveBootstrap)}
+                catch{journal.record("v14Traffic","SUV fallback: "+String(describing:error))}
+            }
+        }
+        try ticket.check()
+        if policy.dynamic{
+            journal.record("v14DynamicVehicle","enabled; load on active mode")
+        }else if candidate,!arguments.contains("--nyc-v14-disable-authored-vehicles"),let asset=V14MobilityPilot.selection(arguments){
+            do{
+                let renderer=try V14MobilityPilot.open(asset:asset,root:directory.appendingPathComponent("V14MobilityPilot",isDirectory:true),device:device,library:library,depth:depthFormat,reserve:reserveBootstrap)
+                mobilityPilot=(asset,renderer);journal.record("v14MobilityPilot","loaded "+asset.rawValue)
+            }catch{mobilityPilot=nil;journal.record("v14MobilityPilot","fallback: "+String(describing:error))}
+        }else if candidate && !arguments.contains("--nyc-v14-disable-authored-vehicles") && arguments.contains(V14SedanPilot.argument){
+            do{
+                sedanPilot=try V14SedanPilot.open(root:directory.appendingPathComponent("V14SedanPilot",isDirectory:true),device:device,library:library,depth:depthFormat,reserve:reserveBootstrap)
+                journal.record("v14SedanPilot","loaded")
+            }catch{
+                sedanPilot=nil;journal.record("v14SedanPilot","fallback: "+String(describing:error))
+            }
+        }
+        // Opt-in only; a saved fleet must retain exactly the same family
+        // mask. Old saves do not silently change the identity of live cars.
+        try ticket.check()
+        var roadMask:UInt32=0
+        if candidate,policy.traffic,
+           arguments.contains(V15RoadRuntimePack.argument){
+            let saved=continuation?.actors?.traffic
+            let pickupFlag=arguments.contains(V15PickupTrialPolicy.argument)
+            #if targetEnvironment(simulator)
+            let pickupPlatform=true
+            #else
+            let pickupPlatform=false
+            #endif
+            do{
+                let request=try V15PickupTrialPolicy.request(
+                    savedMask:saved.map{$0.roadPolicy?.roadFamilyMask ?? 0},
+                    flag:pickupFlag,simulator:pickupPlatform)
+                roadFleetRenderers=V15RoadRuntimePack.open(directory:directory,device:device,library:library,
+                    depth:depthFormat,requested:request.legacyRequest,reserve:reserveBootstrap){message in
+                    journal.record("v15RoadFleet",message)
+                }
+                if request.pickupRequested{
+                    let trial=try V15RoadRuntimePack.openPickupTrial(directory:directory,device:device,
+                        library:library,depth:depthFormat,fleet:roadFleetRenderers,
+                        reserve:reserveBootstrap)
+                    roadFleetRenderers[5]=trial.loaded
+                    journal.record("v15RoadFleet","explicit simulator pickup trial; combined logical bytes \(trial.combinedResident)")
+                }
+                let loaded=roadFleetRenderers.keys.reduce(UInt32(0)){$0 | (1<<$1)}
+                roadMask=try V15PickupTrialPolicy.resolved(request,loadedMask:loaded)
+            }catch{
+                roadFleetRenderers.removeAll()
+                journal.record("v15RoadFleet","road trial rejected: "+String(describing:error))
+                if pickupFlag || saved?.roadPolicy != nil{
+                    throw V8PackError.invalid("Requested road fleet unavailable: original checkpoint protected")
+                }
+            }
+            journal.record("v15RoadFleet","qualified NPC mask \(roadMask)")
+        }
+        if let saved=continuation,saved.requiresRoadPack,
+           roadMask != saved.roadMask{
+            throw V8PackError.invalid("Saved road fleet unavailable: original checkpoint protected")
+        }
+        try ticket.check()
+        return .init(policy:policy,taxi:trafficTaxi,bus:trafficBus,sedan:trafficSedan,suv:trafficSUV,
+            mobilityPilot:mobilityPilot,sedanPilot:sedanPilot,fleet:roadFleetRenderers,roadMask:roadMask)
+    }
+
     private struct PreparedWorldRenderers {
         let steam:V13SteamRenderer
         let furniture:V9FurnitureRenderer
@@ -3774,6 +3887,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let person:V10PersonRenderer
         let actors:V8ActorRenderer
         let facade:V15FacadeGrades?
+        let vehicles:PreparedStartupVehicles
     }
     private struct PreparedStartup {
         let core:CorePipelines
@@ -3900,7 +4014,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let began=ProcessInfo.processInfo.systemUptime
         let journal=model.journal,ledger=journal.resources
         let surveyOnly=V15PrimarySurfaceReview.enabled
-        let useFacade=ProcessInfo.processInfo.arguments.contains("--nyc-v15-facade-grades")
+        let arguments=ProcessInfo.processInfo.arguments
+        let useFacade=arguments.contains("--nyc-v15-facade-grades")
+        let candidate=simulation.candidate
+        // The observer's startup continuation is immutable for this session.
+        let continuation=model.continuation
         let reserve:((Int)->V8StreamPermit?)? = simulation.candidate ? {bytes in
             guard let token=ledger.reserveIO(bytes:bytes,headroom:UInt64(os_proc_available_memory())) else{return nil}
             return V8StreamPermit(finished:{ledger.finishIO(token)},released:{ledger.releaseIO(token)})
@@ -3966,8 +4084,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     let facade:V15FacadeGrades?
                     if useFacade{facade=try stage("facadeGrades"){try V15FacadeGrades(directory:directory)}}
                     else{facade=nil}
+                    let vehicles=try stage("authoredVehicles"){
+                        try Self.prepareStartupVehicles(candidate:candidate,arguments:arguments,
+                            continuation:continuation,directory:directory,device:device,library:library,
+                            depthFormat:depthFormat,reserveBootstrap:reserveBootstrap,journal:journal,ticket:ticket)
+                    }
                     return .init(core:core,environment:environment,streetMaterials:materials,artwork:artwork,water:water,
-                        world:.init(steam:steam,furniture:furniture,borough:borough,trees:trees,person:person,actors:actors,facade:facade))
+                        world:.init(steam:steam,furniture:furniture,borough:borough,trees:trees,person:person,actors:actors,facade:facade,vehicles:vehicles))
                 }
             }
             DispatchQueue.main.async{ [weak self,weak view] in
@@ -3982,7 +4105,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                         self.model.journal.transition(.metal)
                         self.model.journal.record("v15CorePipeline","ready elapsedMS=\(Int(max(0,ProcessInfo.processInfo.systemUptime-began)*1000))")
                         self.finishConfiguration(view,device:device,q:q,library:library,directory:directory,prepared:prepared,
-                            reserve:reserve,reserveBootstrap:reserveBootstrap)
+                            reserve:reserve)
                     }
                 }
                 if accepted{self.publishPendingConfiguration()}
@@ -3991,7 +4114,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     }
     private func finishConfiguration(_ view:MTKView,device:MTLDevice,q:MTLCommandQueue,
         library:MTLLibrary,directory:URL,prepared:PreparedStartup,
-        reserve:((Int)->V8StreamPermit?)?,reserveBootstrap:((Int)->(() -> Void)?)?){
+        reserve:((Int)->V8StreamPermit?)?){
         let mainBegan=ProcessInfo.processInfo.systemUptime
         defer{
             model.journal.record("v15StartupStage","mainPublish elapsedMS=\(Int(max(0,ProcessInfo.processInfo.systemUptime-mainBegan)*1000))")
@@ -4033,89 +4156,26 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             treeRenderer=world.trees;world.trees.startBootstrap()
             personRenderer=world.person;world.person.startBootstrap()
             actorRenderer=world.actors
-            let arguments=ProcessInfo.processInfo.arguments
-            let policy=V14AuthoredVehiclePolicy.inspect(candidate:simulation.candidate,args:arguments,directory:directory)
-            authoredPolicy=policy
-            model.journal.record("v14AssetDiscovery","automatic=\(policy.automatic) dynamic=\(policy.dynamic) traffic=\(policy.traffic) present=\(policy.available.sorted().joined(separator:","))")
-            if policy.traffic{
-                let trafficRoot=directory.appendingPathComponent("V14TrafficLOD2",isDirectory:true)
-                if policy.available.contains("taxi:2"){
-                    do{trafficTaxi=try V14MobilityPilot.openLOD2(vehicle:"yellow-taxi",root:trafficRoot,device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)}
-                    catch{model.journal.record("v14Traffic","taxi fallback: "+String(describing:error))}
-                }
-                if policy.available.contains("bus:2"){
-                    do{trafficBus=try V14MobilityPilot.openLOD2(vehicle:"city-bus",root:trafficRoot,device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)}
-                    catch{model.journal.record("v14Traffic","bus fallback: "+String(describing:error))}
-                }
-                if policy.available.contains("sedan:2"){
-                    do{trafficSedan=try V14MobilityPilot.openLOD2(vehicle:"family-sedan",root:directory.appendingPathComponent("V14VehicleLOD2",isDirectory:true),device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)}
-                    catch{model.journal.record("v14Traffic","sedan fallback: "+String(describing:error))}
-                }
-                if policy.available.contains("suv:2"){
-                    do{trafficSUV=try V14MobilityPilot.openLOD2(vehicle:"suv",root:directory.appendingPathComponent("V14SUVLOD2",isDirectory:true),device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)}
-                    catch{model.journal.record("v14Traffic","SUV fallback: "+String(describing:error))}
-                }
-            }
-            if policy.dynamic{
+            // All authored-vehicle preparation completed on the serial
+            // startup lane. Publication is a single owner-side transfer;
+            // no file read, texture upload or vehicle PSO compile here.
+            let vehicles=world.vehicles
+            authoredPolicy=vehicles.policy
+            trafficTaxi=vehicles.taxi;trafficBus=vehicles.bus
+            trafficSedan=vehicles.sedan;trafficSUV=vehicles.suv
+            mobilityPilot=vehicles.mobilityPilot;sedanPilot=vehicles.sedanPilot
+            roadFleetRenderers=vehicles.fleet
+            if vehicles.policy.dynamic{
                 dynamicVehicleRoot=directory;dynamicVehicleLibrary=library
-                model.journal.record("v14DynamicVehicle","enabled; load on active mode")
-            }else if simulation.candidate,!arguments.contains("--nyc-v14-disable-authored-vehicles"),let asset=V14MobilityPilot.selection(arguments){
-                do{
-                    let renderer=try V14MobilityPilot.open(asset:asset,root:directory.appendingPathComponent("V14MobilityPilot",isDirectory:true),device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)
-                    mobilityPilot=(asset,renderer);model.journal.record("v14MobilityPilot","loaded "+asset.rawValue)
-                }catch{mobilityPilot=nil;model.journal.record("v14MobilityPilot","fallback: "+String(describing:error))}
-            }else if simulation.candidate && !arguments.contains("--nyc-v14-disable-authored-vehicles") && arguments.contains(V14SedanPilot.argument){
-                do{
-                    sedanPilot=try V14SedanPilot.open(root:directory.appendingPathComponent("V14SedanPilot",isDirectory:true),device:device,library:library,depth:view.depthStencilPixelFormat,reserve:reserveBootstrap)
-                    model.journal.record("v14SedanPilot","loaded")
-                }catch{
-                    sedanPilot=nil;model.journal.record("v14SedanPilot","fallback: "+String(describing:error))
-                }
             }
-            // Opt-in only; a saved fleet must retain exactly the same family
-            // mask. Old saves do not silently change the identity of live cars.
-            var roadMask:UInt32=0
-            if simulation.candidate,policy.traffic,
-               arguments.contains(V15RoadRuntimePack.argument){
-                let saved=model.continuation?.actors?.traffic
-                let pickupFlag=arguments.contains(V15PickupTrialPolicy.argument)
-                #if targetEnvironment(simulator)
-                let pickupPlatform=true
-                #else
-                let pickupPlatform=false
-                #endif
-                do{
-                    let request=try V15PickupTrialPolicy.request(
-                        savedMask:saved.map{$0.roadPolicy?.roadFamilyMask ?? 0},
-                        flag:pickupFlag,simulator:pickupPlatform)
-                    roadFleetRenderers=V15RoadRuntimePack.open(directory:directory,device:device,library:library,
-                        depth:view.depthStencilPixelFormat,requested:request.legacyRequest,reserve:reserveBootstrap){message in
-                        model.journal.record("v15RoadFleet",message)
-                    }
-                    if request.pickupRequested{
-                        let trial=try V15RoadRuntimePack.openPickupTrial(directory:directory,device:device,
-                            library:library,depth:view.depthStencilPixelFormat,fleet:roadFleetRenderers,
-                            reserve:reserveBootstrap)
-                        roadFleetRenderers[5]=trial.loaded
-                        model.journal.record("v15RoadFleet","explicit simulator pickup trial; combined logical bytes \(trial.combinedResident)")
-                    }
-                    let loaded=roadFleetRenderers.keys.reduce(UInt32(0)){$0 | (1<<$1)}
-                    roadMask=try V15PickupTrialPolicy.resolved(request,loadedMask:loaded)
-                }catch{
-                    roadFleetRenderers.removeAll()
-                    model.journal.record("v15RoadFleet","road trial rejected: "+String(describing:error))
-                    if pickupFlag || saved?.roadPolicy != nil{
-                        fatal("Requested road fleet unavailable: original checkpoint protected");return
-                    }
-                }
-                model.journal.record("v15RoadFleet","qualified NPC mask \(roadMask)")
-            }
-            if let saved=model.continuation,saved.requiresRoadPack,
-               roadMask != saved.roadMask{
-                fatal("Saved road fleet unavailable: original checkpoint protected");return
+            let roadMask=vehicles.roadMask
+            if simulation.candidate{
+                model.journal.resources.updateTrackedGPUResident(trackedStreamResources())
             }
             model.installRoadFamilyMask(roadMask)
+            let simulationBegan=ProcessInfo.processInfo.systemUptime
             simulation.configure(directory:directory,reserve:reserve,roadMask:roadMask){[weak self] message in self?.fatal(message)}
+            model.journal.record("v15StartupStage","mainSimulationConfigure elapsedMS=\(Int(max(0,ProcessInfo.processInfo.systemUptime-simulationBegan)*1000))")
             if ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") {
                 hdr?.verifyScreen(device:device,queue:q){[weak self] pass in
                     guard let self else{return}
@@ -4147,7 +4207,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             simulation.start()
             report("Metal pipeline initialized; reading original massing pack")
             DispatchQueue.main.async{[weak model] in model?.persist()}
-        } catch { fatal("pipeline \(error.localizedDescription)") }
+        }
     }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
     func draw(in view: MTKView) {
