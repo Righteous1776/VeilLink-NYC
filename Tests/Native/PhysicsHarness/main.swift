@@ -6,8 +6,13 @@ let staticMesh=try V8LinePack(directory:root,kind:.staticMesh)
 guard let world=nyc_world_create() else { fatalError("World allocation failed") }
 defer { nyc_world_destroy(world) }
 let bridge=V8PhysicsBridge()
-let landmarkStatus=bridge.configureLandmarks(directory:root)
-precondition(landmarkStatus?.hasPrefix("landmarkCollision parts=")==true,landmarkStatus ?? "missing collision status")
+let preparedLandmarks=V8PhysicsBridge.prepareLandmarks(directory:root)
+precondition(bridge.installed.isEmpty && bridge.versions.isEmpty)
+let landmarkStatus=bridge.installLandmarks(preparedLandmarks)
+precondition(landmarkStatus.hasPrefix("landmarkCollision parts="),landmarkStatus)
+let referenceBridge=V8PhysicsBridge()
+precondition(referenceBridge.configureLandmarks(directory:root)==landmarkStatus)
+print("V15_LANDMARK_PREPARE_PUBLICATION PASS")
 var masses=[V8LineChunk](),ground=[V8LineChunk]()
 for x in -2...2 {
     for z in -2...2 {
@@ -137,7 +142,12 @@ for name in ["world-static.index.json","world-terrain.index.json","landmark-coll
 let brokenURL=brokenRoot.appendingPathComponent("landmark-collision-manhattan.json")
 var bad=try Data(contentsOf:brokenURL);bad[bad.count-1]^=1;try bad.write(to:brokenURL)
 precondition(!bridge.installed.isEmpty)
-precondition(bridge.configureLandmarks(directory:brokenRoot)?.hasPrefix("Landmark collision pack missing or invalid")==true)
+let rejectedLandmarks=V8PhysicsBridge.prepareLandmarks(directory:brokenRoot)
+precondition(rejectedLandmarks.status.hasPrefix("Landmark collision pack missing or invalid"))
+// Preparation alone cannot revoke or replace the live collision state.
+precondition(!bridge.installed.isEmpty)
+precondition(bridge.installLandmarks(rejectedLandmarks)==rejectedLandmarks.status)
+precondition(bridge.versions.isEmpty)
 precondition(bridge.reconcile(world:world,massing:masses,ground:ground) != nil && bridge.installed.isEmpty)
 precondition(nyc_world_probe_drive(world,sample.0,sample.1).blocked==UInt32(NYC_DRIVE_WAITING))
 print("V14_LANDMARK_CORRUPTION_REJECTED PASS")

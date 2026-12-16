@@ -3888,6 +3888,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let actors:V8ActorRenderer
         let facade:V15FacadeGrades?
         let vehicles:PreparedStartupVehicles
+        let landmarks:V8PhysicsBridge.PreparedLandmarks
     }
     private struct PreparedStartup {
         let core:CorePipelines
@@ -4084,13 +4085,16 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     let facade:V15FacadeGrades?
                     if useFacade{facade=try stage("facadeGrades"){try V15FacadeGrades(directory:directory)}}
                     else{facade=nil}
+                    let landmarks=try stage("landmarkCollisionIndex"){
+                        V8PhysicsBridge.prepareLandmarks(directory:directory)
+                    }
                     let vehicles=try stage("authoredVehicles"){
                         try Self.prepareStartupVehicles(candidate:candidate,arguments:arguments,
                             continuation:continuation,directory:directory,device:device,library:library,
                             depthFormat:depthFormat,reserveBootstrap:reserveBootstrap,journal:journal,ticket:ticket)
                     }
                     return .init(core:core,environment:environment,streetMaterials:materials,artwork:artwork,water:water,
-                        world:.init(steam:steam,furniture:furniture,borough:borough,trees:trees,person:person,actors:actors,facade:facade,vehicles:vehicles))
+                        world:.init(steam:steam,furniture:furniture,borough:borough,trees:trees,person:person,actors:actors,facade:facade,vehicles:vehicles,landmarks:landmarks))
                 }
             }
             DispatchQueue.main.async{ [weak self,weak view] in
@@ -4174,7 +4178,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
             model.installRoadFamilyMask(roadMask)
             let simulationBegan=ProcessInfo.processInfo.systemUptime
-            simulation.configure(directory:directory,reserve:reserve,roadMask:roadMask){[weak self] message in self?.fatal(message)}
+            simulation.configure(directory:directory,reserve:reserve,roadMask:roadMask,preparedLandmarks:world.landmarks){[weak self] message in self?.fatal(message)}
             model.journal.record("v15StartupStage","mainSimulationConfigure elapsedMS=\(Int(max(0,ProcessInfo.processInfo.systemUptime-simulationBegan)*1000))")
             if ProcessInfo.processInfo.arguments.contains("--nyc-v8-gpu-test") {
                 hdr?.verifyScreen(device:device,queue:q){[weak self] pass in

@@ -11,7 +11,14 @@ final class V8PhysicsBridge {
     func resetAfterWorldRestore(){installed.removeAll(keepingCapacity:true);versions.removeAll(keepingCapacity:true)}
     private var landmarkCells:[V8CellID:[V14LandmarkBox]]=[:]
     private var landmarkError:String?
-    func configureLandmarks(directory:URL)->String?{
+    // Pure preparation: does not mutate the live world or the bridge.
+    // The result is transferred through the startup publication barrier.
+    struct PreparedLandmarks {
+        fileprivate let cells:[V8CellID:[V14LandmarkBox]]
+        fileprivate let error:String?
+        let status:String
+    }
+    static func prepareLandmarks(directory:URL)->PreparedLandmarks{
         struct Pack:Decodable{let schema:String;let rows:[V14LandmarkBox]}
         struct SourceIndex:Decodable{
             struct Collision:Decodable{let file,sha256:String;let bytes,rows:Int}
@@ -76,12 +83,22 @@ final class V8PhysicsBridge {
                     }
                 }else if FileManager.default.fileExists(atPath:wallURL.path){throw V8PackError.invalid("orphan wall collision file")}
             }else if FileManager.default.fileExists(atPath:collisionURL.path) || FileManager.default.fileExists(atPath:directory.appendingPathComponent("wall-fixture-collision.json").path){throw V8PackError.invalid("orphan street collision index")}
-            landmarkCells=next;landmarkError=nil
-            return "landmarkCollision parts=\(parts) cells=\(next.count)"
+            return .init(cells:next,error:nil,status:"landmarkCollision parts=\(parts) cells=\(next.count)")
         }catch{
-            landmarkCells=[:];landmarkError="Landmark collision pack missing or invalid: "+String(describing:error)
-            return landmarkError
+            let failure="Landmark collision pack missing or invalid: "+String(describing:error)
+            return .init(cells:[:],error:failure,status:failure)
         }
+    }
+    @discardableResult
+    func installLandmarks(_ prepared:PreparedLandmarks)->String{
+        landmarkCells=prepared.cells;landmarkError=prepared.error
+        // Force reconciliation even when a new prepared collision index
+        // arrives with unchanged visual cell revisions.
+        versions.removeAll(keepingCapacity:true)
+        return prepared.status
+    }
+    func configureLandmarks(directory:URL)->String?{
+        installLandmarks(Self.prepareLandmarks(directory:directory))
     }
     /// Explicit adapter for the surveyed ground domain. Not called by the legacy
     /// reconcile path: activation requires aligned render/obstacle/structure packs.
