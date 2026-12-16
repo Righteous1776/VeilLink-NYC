@@ -164,3 +164,51 @@ if FileManager.default.fileExists(atPath:streetCollisionURL.path){
     precondition(bridge.reconcile(world:world,massing:masses,ground:ground) != nil && bridge.installed.isEmpty)
     print("V14_STANDING_COLLISION_CORRUPTION_REJECTED PASS")
 }
+
+do{
+    guard let live=nyc_world_create(),let stage=nyc_world_create() else{fatalError("surveyed owner worlds")}
+    defer{nyc_world_destroy(live);nyc_world_destroy(stage)}
+    let bridge=V8PhysicsBridge()
+    let a=V8CellID(x:8,z:8),b=V8CellID(x:9,z:8),c=V8CellID(x:10,z:8)
+    func stageCell(_ id:V8CellID,_ y:Float){
+        let x=Float(id.x)*64,z=Float(id.z)*64
+        let g:[NYCGroundTriangle]=[
+            .init(ax:x,ay:y,az:z,bx:x,by:y,bz:z+64,cx:x+64,cy:y,cz:z),
+            .init(ax:x+64,ay:y,az:z,bx:x,by:y,bz:z+64,cx:x+64,cy:y,cz:z+64)]
+        precondition(V8PhysicsBridge.installComplete(world:stage,id:id,boxes:[],triangles:g,air:[],surveyed:true))
+    }
+    func identity(_ id:V8CellID,_ char:String="a",_ count:UInt32=2)->V8PhysicsBridge.SurveyedCellIdentity{
+        .init(id:id,sourceSHA256:String(repeating:char,count:64),triangles:count)
+    }
+    stageCell(a,1);stageCell(b,2)
+    let cap:UInt64=64*1024*1024
+    let initial=V8PhysicsBridge.SurveyedDelta(epoch:1,baseRevision:0,incoming:[identity(a),identity(b)],retiring:[])
+    precondition(!bridge.transitionSurveyed(world:live,staging:stage,delta:initial,currentEpoch:2,protected:[],occupied:[],nativeBudget:cap))
+    precondition(!bridge.transitionSurveyed(world:live,staging:stage,delta:initial,currentEpoch:1,protected:[a],occupied:[],nativeBudget:cap))
+    precondition(!bridge.transitionSurveyed(world:live,staging:stage,delta:initial,currentEpoch:1,protected:[],occupied:[b],nativeBudget:cap))
+    precondition(!bridge.transitionSurveyed(world:live,staging:stage,delta:initial,currentEpoch:1,protected:[],occupied:[],nativeBudget:1))
+    precondition(bridge.surveyedResidents.isEmpty && bridge.surveyedRevision==0)
+    precondition(nyc_world_physics_memory(stage,a.x,a.z).present != 0 && nyc_world_physics_memory(live,a.x,a.z).present==0)
+    precondition(bridge.transitionSurveyed(world:live,staging:stage,delta:initial,currentEpoch:1,protected:[],occupied:[],nativeBudget:cap))
+    precondition(bridge.surveyedResidents.count==2 && bridge.surveyedRevision==1 && bridge.installed.isEmpty)
+    stageCell(b,3);stageCell(c,4)
+    let delta=V8PhysicsBridge.SurveyedDelta(epoch:1,baseRevision:1,incoming:[identity(b,"b"),identity(c)],retiring:[a,b])
+    let old=bridge.surveyedResidents
+    let wrongCount=V8PhysicsBridge.SurveyedDelta(epoch:1,baseRevision:1,incoming:[identity(b,"b",3)],retiring:[b])
+    precondition(!bridge.transitionSurveyed(world:live,staging:stage,delta:wrongCount,currentEpoch:1,protected:[],occupied:[],nativeBudget:cap))
+    precondition(!bridge.transitionSurveyed(world:live,staging:stage,delta:delta,currentEpoch:1,protected:[],occupied:[a],nativeBudget:cap))
+    let oldBytes=old.values.reduce(UInt64(0)){$0+$1.nativeBytes}
+    precondition(!bridge.transitionSurveyed(world:live,staging:stage,delta:delta,currentEpoch:1,protected:[],occupied:[],nativeBudget:oldBytes))
+    precondition(bridge.surveyedResidents==old && bridge.surveyedRevision==1)
+    precondition(bridge.transitionSurveyed(world:live,staging:stage,delta:delta,currentEpoch:1,protected:[],occupied:[],nativeBudget:cap))
+    precondition(bridge.surveyedResidents[a]==nil && bridge.surveyedResidents[b]?.identity==identity(b,"b") && bridge.surveyedResidents[c] != nil)
+    precondition(bridge.surveyedRevision==2 && !bridge.transitionSurveyed(world:live,staging:stage,delta:delta,currentEpoch:1,protected:[],occupied:[],nativeBudget:cap))
+    let legacy=V8LineChunk(id:b,vertices:[])
+    precondition(bridge.reconcile(world:live,massing:[legacy],ground:[legacy])=="Conflicting surveyed physics ownership")
+    precondition(bridge.reconcile(world:live,massing:[],ground:[])==nil)
+    precondition(nyc_world_physics_memory(live,b.x,b.z).present != 0)
+    precondition(nyc_world_restore_observer(live,0,0) != 0)
+    bridge.resetAfterWorldRestore()
+    precondition(bridge.surveyedResidents.isEmpty && bridge.surveyedRevision==3)
+    print("V15_SURVEYED_OWNER_DELTA PASS epoch revision budget protected occupied legacy isolation")
+}

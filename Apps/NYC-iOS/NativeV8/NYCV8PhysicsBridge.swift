@@ -7,8 +7,104 @@ import simd
 final class V8PhysicsBridge {
     private(set) var installed = Set<V8CellID>()
     private(set) var versions=[V8CellID:V15CellRevision]()
+    // Surveyed residency is separate from legacy massing/contact readiness.
+    // Until render/contact integration is qualified, no normal demand calls
+    // this transaction and surveyed cells cannot impersonate legacy proof.
+    struct SurveyedCellIdentity:Equatable {
+        let id:V8CellID
+        let sourceSHA256:String
+        let triangles:UInt32
+        var valid:Bool{
+            sourceSHA256.utf8.count==64 &&
+            sourceSHA256.utf8.allSatisfy{(48...57).contains($0)||(97...102).contains($0)} &&
+            triangles>0 && triangles<=131072
+        }
+    }
+    struct SurveyedResident:Equatable {
+        let identity:SurveyedCellIdentity
+        let nativeBytes:UInt64
+    }
+    struct SurveyedDelta {
+        let epoch,baseRevision:UInt64
+        let incoming:[SurveyedCellIdentity]
+        let retiring:Set<V8CellID>
+    }
+    private(set) var surveyedResidents=[V8CellID:SurveyedResident]()
+    private(set) var surveyedRevision:UInt64=0
+    private static let maximumSurveyedNativeBudget:UInt64=128*1024*1024
+    private static func nativeBytes(_ receipt:NYCPhysicsMemoryReceipt)->UInt64?{
+        guard receipt.present != 0 else{return nil}
+        var total:UInt64=0
+        for bytes in [receipt.groundBytes,receipt.binBytes,receipt.obstacleBytes,receipt.airBytes,receipt.cellBytes]{
+            let sum=total.addingReportingOverflow(bytes)
+            guard !sum.overflow else{return nil}
+            total=sum.partialValue
+        }
+        return total
+    }
+    /// Exclusive simulation owner entry. Staging remains caller-owned.
+    /// Source/render and pad precedence must be qualified by the caller;
+    /// this only commits native residency, never a render or actor lease.
+    /// Charge old and incoming capacities simultaneously before commit.
+    @discardableResult func transitionSurveyed(world:OpaquePointer,staging:OpaquePointer,
+        delta:SurveyedDelta,currentEpoch:UInt64,protected:Set<V8CellID>,
+        occupied:Set<V8CellID>,nativeBudget:UInt64)->Bool{
+        guard world != staging,delta.epoch==currentEpoch,delta.baseRevision==surveyedRevision,
+              surveyedRevision<UInt64.max,landmarkError==nil,
+              nativeBudget>0,nativeBudget<=Self.maximumSurveyedNativeBudget,
+              delta.incoming.count<=9,delta.retiring.count<=9,
+              !delta.incoming.isEmpty || !delta.retiring.isEmpty,
+              delta.incoming.allSatisfy(\.valid) else{return false}
+        let incoming=Set(delta.incoming.map(\.id))
+        let changed=incoming.union(delta.retiring)
+        guard incoming.count==delta.incoming.count,
+              changed.isDisjoint(with:protected),changed.isDisjoint(with:occupied),
+              changed.isDisjoint(with:installed),
+              delta.retiring.isSubset(of:Set(surveyedResidents.keys)),
+              incoming.intersection(Set(surveyedResidents.keys)).isSubset(of:delta.retiring)
+        else{return false}
+        var charged:UInt64=0
+        func charge(_ bytes:UInt64)->Bool{
+            guard bytes<=nativeBudget-charged else{return false}
+            charged+=bytes;return true
+        }
+        // Validate resident ledger against actual native allocations before
+        // accepting any new ownership. Failure does not mutate either world.
+        for (id,resident) in surveyedResidents{
+            let actual=nyc_world_physics_memory(world,id.x,id.z)
+            guard actual.groundCount==resident.identity.triangles,
+                  Self.nativeBytes(actual)==resident.nativeBytes,
+                  charge(resident.nativeBytes) else{return false}
+        }
+        var next=surveyedResidents
+        for id in delta.retiring{next.removeValue(forKey:id)}
+        for cell in delta.incoming{
+            let r=nyc_world_physics_memory(staging,cell.id.x,cell.id.z)
+            guard r.groundCount==cell.triangles,let bytes=Self.nativeBytes(r),
+                  charge(bytes) else{return false}
+            next[cell.id] = .init(identity:cell,nativeBytes:bytes)
+        }
+        let adds=delta.incoming.map(\.id).sorted{($0.x,$0.z)<($1.x,$1.z)}
+        let removes=delta.retiring.sorted{($0.x,$0.z)<($1.x,$1.z)}
+        let a=adds.flatMap{[$0.x,$0.z]},r=removes.flatMap{[$0.x,$0.z]}
+        let success=a.withUnsafeBufferPointer{ap in
+            r.withUnsafeBufferPointer{rp in
+                nyc_world_transition_surveyed_cells(world,staging,ap.baseAddress,
+                    UInt32(adds.count),rp.baseAddress,UInt32(removes.count)) != 0
+            }
+        }
+        guard success else{return false}
+        surveyedResidents=next;surveyedRevision+=1
+        return true
+    }
     // Native observer restore destroys all installed physical cells.
-    func resetAfterWorldRestore(){installed.removeAll(keepingCapacity:true);versions.removeAll(keepingCapacity:true)}
+    func resetAfterWorldRestore(){
+        installed.removeAll(keepingCapacity:true);versions.removeAll(keepingCapacity:true)
+        surveyedResidents.removeAll(keepingCapacity:true)
+        // Invalidate any pre-restore delta, even if its lifecycle epoch
+        // did not change. Revision overflow permanently stops admission.
+        if surveyedRevision<UInt64.max{surveyedRevision+=1}
+    }
     private var landmarkCells:[V8CellID:[V14LandmarkBox]]=[:]
     private var landmarkError:String?
     // Pure preparation: does not mutate the live world or the bridge.
@@ -146,12 +242,15 @@ final class V8PhysicsBridge {
         // Reject a city with missing required collision data.
         if let landmarkError{
             for id in installed{nyc_world_remove_physics_cell(world,id.x,id.z)}
-            installed.removeAll(keepingCapacity:true);versions.removeAll(keepingCapacity:true);return landmarkError
+            for id in surveyedResidents.keys{nyc_world_remove_physics_cell(world,id.x,id.z)}
+            resetAfterWorldRestore();return landmarkError
         }
         guard Set(massing.map(\.id)).count==massing.count,Set(ground.map(\.id)).count==ground.count,massing.allSatisfy({$0.vertices.count%3==0}),ground.allSatisfy({$0.vertices.count%3==0}) else{return "Invalid physics demand"}
         let m=Dictionary(uniqueKeysWithValues:massing.map{($0.id,$0)})
         let g=Dictionary(uniqueKeysWithValues:ground.map{($0.id,$0)})
         let ready=Set(m.keys).intersection(g.keys)
+        // A legacy demand cannot silently replace a surveyed owner.
+        guard ready.isDisjoint(with:Set(surveyedResidents.keys)) else{return "Conflicting surveyed physics ownership"}
         for id in installed.subtracting(ready) {
             nyc_world_remove_physics_cell(world,id.x,id.z)
             installed.remove(id);versions.removeValue(forKey:id)
