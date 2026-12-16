@@ -8,6 +8,7 @@ on:
       - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalVisualStage.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalNativeStage.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalJointOwner.swift'
+      - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalDemandPlanner.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalJointRenderer.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV8PhysicsBridge.swift'
       - 'Apps/NYC-iOS/NativeV8/NYCV15RegionalRoadPack.swift'
@@ -206,7 +207,7 @@ jobs:
           set -euo pipefail
           SRC=Apps/NYC-iOS/NativeV8
           clang++ -std=c++20 -O2 -Wall -Wextra -Werror -c Engine/Native/World/NYCNativeCore.cpp -o /tmp/v15-region-core.o
-          swiftc -O -D V15_NATIVE_STAGE_HARNESS -import-objc-header Engine/Native/Interop/NYCNativeCore.h "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15RegionalTerrainPack.swift" "$SRC/NYCV15RegionalRoadPack.swift" "$SRC/NYCV15FaceRoadPack.swift" "$SRC/NYCV15RegionalFacePack.swift" "$SRC/NYCV15RegionalFoundationVisual.swift" "$SRC/NYCV15FlatLayerPack.swift" "$SRC/NYCV15RegionalFoundationIndex.swift" "$SRC/NYCV15RegionalVisualStage.swift" "$SRC/NYCV15RegionalNativeStage.swift" "$SRC/NYCV15RegionalJointOwner.swift" "$SRC/NYCV15RegionalJointRenderer.swift" "$SRC/NYCV15CivicCourt.swift" "$SRC/NYCV15GroundMesh.swift" "$SRC/NYCV15FoundationPack.swift" "$SRC/NYCV15AlignedGround.swift" "$SRC/NYCV15PreparedGround.swift" "$SRC/NYCV15Elevation.swift" "$SRC/NYCV15ElevationAtlas.swift" "$SRC/NYCV15IndexedTerrain.swift" "$SRC/NYCV15PublicationGate.swift" "$SRC/NYCV15Hospital.swift" "$SRC/NYCV15Lodging.swift" "$SRC/NYCV8LinePack.swift" "$SRC/NYCV8Runtime.swift" "$SRC/NYCV15RetailCatalog.swift" "$SRC/NYCV15RetailSpace.swift" "$SRC/NYCV15RetailMesh.swift" "$SRC/NYCV8PhysicsBridge.swift" Tests/Native/RegionalCandidateHarness/main.swift /tmp/v15-region-core.o -Xlinker -lc++ -o /tmp/nyc-v2-native-stage
+          swiftc -O -D V15_NATIVE_STAGE_HARNESS -import-objc-header Engine/Native/Interop/NYCNativeCore.h "$SRC/NYCV8ChunkTypes.swift" "$SRC/NYCV15RegionalTerrainPack.swift" "$SRC/NYCV15RegionalRoadPack.swift" "$SRC/NYCV15FaceRoadPack.swift" "$SRC/NYCV15RegionalFacePack.swift" "$SRC/NYCV15RegionalFoundationVisual.swift" "$SRC/NYCV15FlatLayerPack.swift" "$SRC/NYCV15RegionalFoundationIndex.swift" "$SRC/NYCV15RegionalVisualStage.swift" "$SRC/NYCV15RegionalNativeStage.swift" "$SRC/NYCV15RegionalJointOwner.swift" "$SRC/NYCV15RegionalJointRenderer.swift" "$SRC/NYCV15RegionalDemandPlanner.swift" "$SRC/NYCV15CivicCourt.swift" "$SRC/NYCV15GroundMesh.swift" "$SRC/NYCV15FoundationPack.swift" "$SRC/NYCV15AlignedGround.swift" "$SRC/NYCV15PreparedGround.swift" "$SRC/NYCV15Elevation.swift" "$SRC/NYCV15ElevationAtlas.swift" "$SRC/NYCV15IndexedTerrain.swift" "$SRC/NYCV15PublicationGate.swift" "$SRC/NYCV15Hospital.swift" "$SRC/NYCV15Lodging.swift" "$SRC/NYCV8LinePack.swift" "$SRC/NYCV8Runtime.swift" "$SRC/NYCV15RetailCatalog.swift" "$SRC/NYCV15RetailSpace.swift" "$SRC/NYCV15RetailMesh.swift" "$SRC/NYCV8PhysicsBridge.swift" Tests/Native/RegionalCandidateHarness/main.swift /tmp/v15-region-core.o -Xlinker -lc++ -o /tmp/nyc-v2-native-stage
           mkdir -p Build/NativeStageEvidence
           /tmp/nyc-v2-native-stage Build/V15RegionalCandidate Build/CandidateEvidence/receipt.json | tee Build/NativeStageEvidence/result.txt
       - uses: actions/upload-artifact@v4

@@ -491,6 +491,52 @@ do{
         check(owner.diagnosticGround(x:x,z:z)?.isFinite==true,"native ground in joint snapshot")
     }
     check(owner.stop() && owner.snapshot==nil && owner.acquireFrame()==nil,"joint teardown")
+    // The worker/controller uses the actual two-cell cross-sector source,
+    // but an intentionally bounded coverage subset for deterministic demand.
+    let planner=V15RegionalDemandPlanner(available:keys,primary:catalog.primaryKeys,maximumCells:2)
+    let movingOwner=try V15RegionalJointOwner(catalog:catalog,device:device,epoch:10,budget:limit)
+    let stream=V15RegionalStreamSession(owner:movingOwner,planner:planner)
+    let x=Double(firstKey.x)*64+32,z=Double(firstKey.z)*64+32
+    func observation(_ time:Double,epoch:UInt64=10,occupied:Set<Key>=[])->V15RegionalDemandPlanner.Observation{
+        .init(x:x,z:z,vx:Double(secondKey.x-firstKey.x)*4,vz:Double(secondKey.z-firstKey.z)*4,
+            radius:0.4,occupied:occupied,epoch:epoch,now:time)
+    }
+    check(stream.update(observation(1)) == .preparing,"async actual regional preparation begins")
+    for i in 1...12{_=stream.update(observation(1+Double(i)/1000))}
+    check(stream.metrics.starts==1,"same demand coalesces while worker runs")
+    let deadline=ProcessInfo.processInfo.systemUptime+30
+    var clock=2.0
+    while movingOwner.snapshot==nil && ProcessInfo.processInfo.systemUptime<deadline{
+        _=stream.update(observation(clock));clock+=0.01
+        if movingOwner.snapshot==nil{Thread.sleep(forTimeInterval:0.002)}
+    }
+    check(movingOwner.snapshot?.keys==keys && stream.metrics.commits==1 && stream.metrics.starts==1,
+          "actual background decode/Metal/native commit")
+    let wrong=V15RegionalDemandPlanner.Observation(x:32,z:32,vx:0,vz:0,radius:0.4,
+        occupied:[],epoch:10,now:clock)
+    check(stream.update(wrong) == .held(.primaryBoundary),"no entry into protected primary from candidate owner")
+    clock+=1
+    let request=movingOwner.request([firstKey])!
+    check(movingOwner.beginPreparation(request),"second actual worker flight")
+    check(!movingOwner.beginPreparation(request),"no overlapping resource preparations")
+    check(stream.suspend(nextEpoch:11),"cancel in-flight on lifecycle change")
+    let drainDeadline=ProcessInfo.processInfo.systemUptime+30
+    while movingOwner.preparationInFlight && ProcessInfo.processInfo.systemUptime<drainDeadline{
+        stream.drainRetiredPreparation()
+        if movingOwner.preparationInFlight{Thread.sleep(forTimeInterval:0.002)}
+    }
+    check(!movingOwner.preparationInFlight && movingOwner.snapshot?.epoch==10,
+          "old result discarded without changing committed generation")
+    check(stream.resume(epoch:11),"new epoch resumes")
+    let resumeDeadline=ProcessInfo.processInfo.systemUptime+30
+    while movingOwner.snapshot?.epoch != 11 && ProcessInfo.processInfo.systemUptime<resumeDeadline{
+        _=stream.update(observation(clock,epoch:11));clock+=0.01
+        if movingOwner.snapshot?.epoch != 11{Thread.sleep(forTimeInterval:0.002)}
+    }
+    check(movingOwner.snapshot?.epoch==11 && stream.metrics.discarded>=1 && stream.metrics.commits==2,
+          "new lifecycle admits only freshly prepared generation")
+    check(stream.stop(),"async controller teardown")
+    print("V15_REGIONAL_ASYNC_STREAM PASS starts=\(stream.metrics.starts) commits=\(stream.metrics.commits) discarded=\(stream.metrics.discarded) coalesced=\(stream.metrics.coalesced) singleFlight=true defaultActivation=false")
     print("V15_REGIONAL_JOINT_OWNER PASS visualTriangles=\(final.triangles) nativeBytes=\(final.nativeBytes) gpuBytes=\(final.gpuBytes) peak=\(final.peakBytes) generations=\(final.generation) epoch=\(final.epoch) exactShared=true gpuFence=true defaultActivation=false")
 }
 #endif

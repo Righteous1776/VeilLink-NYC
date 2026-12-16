@@ -129,6 +129,28 @@ final class V15RegionalJointOwner {
     private var previous:Visual?
     private var liveCells=[GPUCell]()
     private var prepared:Prepared?
+    // One worker flight includes its completion mailbox. Supersession
+    // invalidates admission but does not pretend the old allocation ended.
+    private final class WorkFlight {
+        let request:Request
+        private let lock=NSLock()
+        private var result:Result<Prepared,Error>?
+        init(_ request:Request){self.request=request}
+        func finish(_ value:Result<Prepared,Error>){
+            lock.lock();defer{lock.unlock()}
+            precondition(result==nil);result=value
+        }
+        func take()->Result<Prepared,Error>?{
+            lock.lock();defer{lock.unlock()}
+            let value=result;result=nil;return value
+        }
+    }
+    enum PreparationPoll{
+        case idle,working,discarded,ready(Prepared),failed(Error)
+    }
+    private let workQueue=DispatchQueue(label:"nyc.v15.regional.joint.prepare",qos:.userInitiated)
+    private var work:WorkFlight?
+    var preparationInFlight:Bool{work != nil}
     private(set) var snapshot:Snapshot?
     private(set) var epoch:UInt64
     private(set) var generation:UInt64=0
@@ -184,10 +206,14 @@ final class V15RegionalJointOwner {
     private static func prepare(_ request:Request,previous:Visual?,oldNative:UInt64,oldGPU:UInt64,
         oldCells:[GPUCell],catalog:Catalog,device:MTLDevice,budget:UInt64)throws->Prepared{
         guard budget>0,budget<=maximumBudget else{throw Failure.budget}
-        let visual=try catalog.prepareConnected(keys:request.keys,previous:previous,budget:Int(budget))
-        let contact=try catalog.prepareContactCandidates(visual,budget:Int(budget))
         var oldCharge=oldNative
         try charge(oldGPU,to:&oldCharge,limit:budget)
+        // Reserve old GPU/native allocations before any new CPU decode.
+        // The catalog separately charges the old immutable CPU generation.
+        let cpuLimit=Int(budget-oldCharge)
+        guard cpuLimit>0 else{throw Failure.budget}
+        let visual=try catalog.prepareConnected(keys:request.keys,previous:previous,budget:cpuLimit)
+        let contact=try catalog.prepareContactCandidates(visual,budget:cpuLimit)
         let native=try V15RegionalNativeStage.prepare(catalog:catalog,visual:visual,contact:contact,
             budget:budget,existingNativeBytes:oldCharge)
         let nativeReceipts=Dictionary(uniqueKeysWithValues:native.originalReceipts.map{($0.key,$0)})
@@ -277,12 +303,56 @@ final class V15RegionalJointOwner {
     // admission must preserve this single-staging contract.
     func prepare(_ demand:Demand)throws->Prepared{
         guard !stopped,!suspended,pending==demand.request else{throw Failure.stale}
-        guard prepared==nil else{throw Failure.busy}
+        guard prepared==nil,work==nil else{throw Failure.busy}
         let value=try Self.prepare(demand.request,previous:previous,
             oldNative:snapshot?.nativeBytes ?? 0,oldGPU:snapshot?.gpuBytes ?? 0,
             oldCells:liveCells,catalog:catalog,device:device,budget:budget)
         prepared=value
         return value
+    }
+    /// Begin decoding on a single serial worker, using only immutable
+    /// snapshots of the current generation. No live native-world access.
+    /// Must be called by the same serial owner as request/commit.
+    @discardableResult func beginPreparation(_ demand:Demand)->Bool{
+        guard !stopped,!suspended,pending==demand.request,prepared==nil,work==nil else{return false}
+        let flight=WorkFlight(demand.request)
+        let request=demand.request,prior=previous,oldCells=liveCells
+        let oldNative=snapshot?.nativeBytes ?? 0,oldGPU=snapshot?.gpuBytes ?? 0
+        let catalog=self.catalog,device=self.device,budget=self.budget
+        work=flight
+        workQueue.async{
+            let result=Result{
+                try Self.prepare(request,previous:prior,oldNative:oldNative,oldGPU:oldGPU,
+                    oldCells:oldCells,catalog:catalog,device:device,budget:budget)
+            }
+            flight.finish(result)
+        }
+        return true
+    }
+    /// Poll never waits on the worker. The single-flight reservation is
+    /// released only when its real result has been taken and discarded
+    /// or installed as the one outstanding prepared payload.
+    func pollPreparation()->PreparationPoll{
+        guard let flight=work else{return .idle}
+        guard let result=flight.take() else{return .working}
+        work=nil
+        guard !stopped,!suspended,pending==flight.request,
+              flight.request.epoch==epoch,flight.request.baseGeneration==generation else{
+            if case .success(let value)=result{value.discard()}
+            return .discarded
+        }
+        switch result{
+        case .success(let value):
+            guard prepared==nil else{value.discard();return .discarded}
+            prepared=value;return .ready(value)
+        case .failure(let error):
+            pending=nil;return .failed(error)
+        }
+    }
+    /// Cancel only future admission. Already-running worker data must
+    /// still finish and be drained before another preparation starts.
+    func cancelDemand(){
+        prepared?.discard();prepared=nil;pending=nil
     }
     /// Keep the old render snapshot until all old-frame leases complete.
     /// No GPU wait is performed here. The caller can retry once drained.
@@ -414,7 +484,7 @@ final class V15RegionalJointOwner {
     /// Full teardown is explicit and requires GPU retirement; no new
     /// frames or requests are accepted afterwards.
     @discardableResult func stop()->Bool{
-        guard !stopped,frames.isEmpty else{return false}
+        guard !stopped,frames.isEmpty,work==nil else{return false}
         // Destroy native collision state before releasing its visual owner.
         guard nyc_world_restore_observer(world,0,0) != 0 else{return false}
         stopped=true;suspended=true;pending=nil
