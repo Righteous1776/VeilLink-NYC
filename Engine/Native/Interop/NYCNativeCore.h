@@ -36,6 +36,13 @@ void nyc_world_remove_physics_cell(NYCWorld *world,int32_t x,int32_t z);
 // on preflight rejection. Both worlds must be exclusively owned by caller.
 int nyc_world_transfer_surveyed_cells(NYCWorld *destination,NYCWorld *staging,
                                       const int32_t *coordinates,uint32_t count);
+// Atomic surveyed residency delta. Each coordinate list has 0..9 unique
+// cells; overlap is explicit replacement. Refuses missing, incomplete or
+// legacy retirement and implicit overwrite. On rejection neither world
+// changes. Caller must exclusively own both worlds and separately qualify
+// visual/contact identity, protected/occupied cells and lifecycle scope.
+int nyc_world_transition_surveyed_cells(NYCWorld *destination,NYCWorld *staging,
+    const int32_t *incoming,uint32_t incomingCount,const int32_t *retiring,uint32_t retiringCount);
 // Single-owner read-only capacity receipt, excludes allocator overhead and
 // world-global state. Includes actual vector capacities, not element counts.
 typedef struct {

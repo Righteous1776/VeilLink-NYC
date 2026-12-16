@@ -618,6 +618,63 @@ int main(){
     assert(nyc_world_passenger_follow(passengerWorld,&p,1)==NYC_DRIVE_COLLISION);
     nyc_world_destroy(passengerWorld);
     std::cout<<"V15 passenger contact: verified cabin anchor, bounded follow, blocked egress, two-phase release PASS\n";
+    // Continuous surveyed residency delta: preserve unrelated legacy
+    // coverage, reject invalid transactions without changing either world,
+    // replace a cell and retire another in one exclusive owner commit.
+    {
+        auto*live=nyc_world_create();auto*stage=nyc_world_create();
+        assert(live&&stage);
+        auto surveyed=[](NYCWorld* w,int x,int z,float y){
+            const float a=float(x*64),b=float(z*64);
+            const NYCGroundTriangle g[]={
+                {a,y,b,a,y,b+64,a+64,y,b},
+                {a+64,y,b,a,y,b+64,a+64,y,b+64}
+            };
+            return nyc_world_set_complete_physics_cell(w,x,z,nullptr,0,g,2,nullptr,0,1);
+        };
+        assert(surveyed(live,0,0,1));
+        assert(surveyed(live,1,0,2));
+        assert(surveyed(stage,1,0,3));
+        assert(surveyed(stage,2,0,4));
+        const NYCGroundTriangle legacy[]={
+            {-64,0,0,-64,0,64,0,0,0},
+            {0,0,0,-64,0,64,0,0,64}
+        };
+        assert(nyc_world_set_complete_physics_cell(live,-1,0,nullptr,0,legacy,2,nullptr,0,0));
+        const int32_t add[]={1,0,2,0},retire[]={0,0,1,0};
+        const int32_t missing[]={1,0,3,0},duplicate[]={1,0,1,0},protectedCell[]={-1,0,1,0};
+        auto height=[](NYCWorld* w,double x,double expected){
+            double y=-100;
+            return nyc_world_actor_ground(w,x,32,&y)==NYC_ACTOR_GROUND_SURVEYED&&std::abs(y-expected)<1e-6;
+        };
+        const auto before=nyc_world_stats(live);
+        assert(!nyc_world_transition_surveyed_cells(live,stage,missing,2,retire,2));
+        assert(!nyc_world_transition_surveyed_cells(live,stage,duplicate,2,retire,2));
+        assert(!nyc_world_transition_surveyed_cells(live,stage,add,2,protectedCell,2));
+        assert(!nyc_world_transition_surveyed_cells(live,stage,add,2,duplicate,2));
+        assert(!nyc_world_transition_surveyed_cells(live,stage,add,2,nullptr,0));
+        assert(!nyc_world_transition_surveyed_cells(live,stage,nullptr,0,nullptr,0));
+        assert(!nyc_world_transition_surveyed_cells(live,live,add,2,retire,2));
+        assert(height(live,32,1)&&height(live,96,2));
+        assert(height(stage,96,3)&&height(stage,160,4));
+        const auto staged=nyc_world_physics_memory(stage,1,0);
+        assert(nyc_world_transition_surveyed_cells(live,stage,add,2,retire,2));
+        assert(!nyc_world_physics_memory(live,0,0).present);
+        assert(!nyc_world_physics_memory(stage,1,0).present);
+        assert(!nyc_world_physics_memory(stage,2,0).present);
+        assert(nyc_world_physics_memory(live,-1,0).present);
+        assert(height(live,96,3)&&height(live,160,4));
+        auto installed=nyc_world_physics_memory(live,1,0);
+        assert(installed.groundBytes==staged.groundBytes&&installed.binBytes==staged.binBytes);
+        const auto after=nyc_world_stats(live);
+        assert(after.x==before.x&&after.z==before.z&&after.tick==before.tick);
+        const int32_t onlyRetire[]={2,0};
+        assert(nyc_world_transition_surveyed_cells(live,stage,nullptr,0,onlyRetire,1));
+        assert(!nyc_world_physics_memory(live,2,0).present&&height(live,96,3));
+        assert(!nyc_world_transition_surveyed_cells(live,stage,nullptr,0,onlyRetire,1));
+        nyc_world_destroy(stage);nyc_world_destroy(live);
+        std::cout<<"V15_SURVEYED_RESIDENCY_DELTA PASS atomic_replace_retire=true legacy_preserved=true no_world_step=true\n";
+    }
     auto*roof=nyc_world_create();assert(roof);
     assert(nyc_world_roof_cover(roof,10,10,1.6)==2);
     auto ground=tileGround(0,0);

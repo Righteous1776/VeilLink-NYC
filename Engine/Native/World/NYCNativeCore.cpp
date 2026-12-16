@@ -359,6 +359,51 @@ extern "C" int nyc_world_transfer_surveyed_cells(NYCWorld*destination,NYCWorld*s
     }
     return 1;
 }
+// Exclusive owner transaction for an already qualified surveyed region.
+// Existing legacy cells cannot be replaced or retired through this API.
+// Caller remains responsible for matching visual/physics identities,
+// protected primary coverage, occupied-cell policy and epoch admission.
+extern "C" int nyc_world_transition_surveyed_cells(NYCWorld*destination,NYCWorld*staging,
+    const int32_t*incoming,uint32_t incomingCount,const int32_t*retiring,uint32_t retiringCount){
+    if(!destination||!staging||destination==staging||
+       incomingCount>9||retiringCount>9||(!incomingCount&&!retiringCount)||
+       (incomingCount&&!incoming)||(retiringCount&&!retiring))return 0;
+    using Key=std::pair<int,int>;
+    std::array<Key,9> adds{},removes{};
+    auto qualified=[](const PhysicsCell& cell){
+        return cell.surveyedGround&&cell.airReady&&!cell.ground.empty();
+    };
+    // All keys, old ownership and complete incoming nodes are validated
+    // before any extraction. An overlapping key means explicit replacement.
+    for(uint32_t i=0;i<retiringCount;++i){
+        const Key key{retiring[2*i],retiring[2*i+1]};
+        if(std::find(removes.begin(),removes.begin()+i,key)!=removes.begin()+i)return 0;
+        const auto old=destination->physics.find(key);
+        if(old==destination->physics.end()||!qualified(old->second))return 0;
+        removes[i]=key;
+    }
+    for(uint32_t i=0;i<incomingCount;++i){
+        const Key key{incoming[2*i],incoming[2*i+1]};
+        if(std::find(adds.begin(),adds.begin()+i,key)!=adds.begin()+i)return 0;
+        const auto next=staging->physics.find(key);
+        if(next==staging->physics.end()||!qualified(next->second))return 0;
+        if(destination->physics.contains(key)&&
+           std::find(removes.begin(),removes.begin()+retiringCount,key)==removes.begin()+retiringCount)return 0;
+        adds[i]=key;
+    }
+    if(destination->physics.size()-retiringCount+incomingCount>size_t(capacity))return 0;
+    // std::map node handles retain the existing allocator, vectors and bins.
+    // No allocating insert, callbacks or world steps inside the commit.
+    // Displaced cells are retained until all incoming nodes have moved.
+    using Node=decltype(destination->physics)::node_type;
+    std::array<Node,9> retired{};
+    for(uint32_t i=0;i<retiringCount;++i)retired[i]=destination->physics.extract(removes[i]);
+    for(uint32_t i=0;i<incomingCount;++i){
+        auto node=staging->physics.extract(adds[i]);
+        destination->physics.insert(std::move(node));
+    }
+    return 1;
+}
 extern "C" void nyc_world_remove_physics_cell(NYCWorld*w,int32_t x,int32_t z){if(w)w->physics.erase({x,z});}
 extern "C" NYCPhysicsMemoryReceipt nyc_world_physics_memory(const NYCWorld*w,int32_t x,int32_t z){
     NYCPhysicsMemoryReceipt out{};
