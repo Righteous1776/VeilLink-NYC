@@ -312,7 +312,7 @@ final class V8LinePack {
             revisions.append(p.revision)
             vertices.append(contentsOf:p.vertices);ids.append(contentsOf:p.materialIDs);attrs.append(p.attributes)
         }
-        return V8LineChunk(id:id,vertices:vertices,materialIDs:ids,materialTable:materialTable,attributes:attrs,revision:revisions.joined(separator:"/"))
+        return V8LineChunk(id:id,vertices:vertices,materialIDs:ids,materialTable:materialTable,attributes:attrs,revision:revisions.joined(separator:"/"),materialRevision:packRevision)
     }
     private func readPage(_ e:Entry,id:V8CellID)throws->V8LineChunk{
         let data = try handle.read(offset:e.offset,count:e.bytes)
@@ -425,7 +425,7 @@ final class V8LinePack {
             }
             attributes=a
         }
-        return V8LineChunk(id:id,vertices:vertices,materialIDs:ids,materialTable:materialTable,attributes:attributes,revision:packRevision+":"+String(e.offset)+":"+digest)
+        return V8LineChunk(id:id,vertices:vertices,materialIDs:ids,materialTable:materialTable,attributes:attributes,revision:packRevision+":"+String(e.offset)+":"+digest,materialRevision:packRevision)
     }
 }
 /// All public methods except asynchronous result production are called by the
@@ -984,7 +984,10 @@ struct V15MeshUploadItem{
     let layer:V15MeshUploadLayer
     let chunk:V8LineChunk
     var key:V15MeshUploadKey{.init(layer:layer,id:chunk.id,revision:chunk.revision)}
-    var bytes:Int{chunk.bytes+(layer == .street ? 0:chunk.attributes.count)}
+    var needsMaterial:Bool{layer != .street && !chunk.attributes.isEmpty && !chunk.materialIDs.isEmpty}
+    var materialIDBytes:Int{needsMaterial ? chunk.materialIDs.count*MemoryLayout<UInt16>.stride:0}
+    var materialTableBytes:Int{needsMaterial ? chunk.materialTable.count*8*16:0}
+    var bytes:Int{chunk.bytes+(layer == .street ? 0:chunk.attributes.count)+materialIDBytes}
 }
 enum V15MeshUploadBatch{
     static let softBytes=8*1024*1024
@@ -1004,8 +1007,27 @@ enum V15MeshUploadBatch{
         }
         return result
     }
+    // Shared immutable table output and temporary packing charged once per
+    // missing table per layer, not once per cell. Full cell sources and
+    // output buffers remain charged until the mailbox is consumed.
+    static func reservation(_ batch:[V15MeshUploadItem],residentTables:Set<V15MeshTableKey>)->Int{
+        var seen=residentTables,total=0
+        for item in batch{
+            total+=item.chunk.residentBytes+item.bytes
+            if item.needsMaterial,let revision=item.chunk.materialRevision,
+               seen.insert(.init(layer:item.layer,revision:revision)).inserted{
+                total+=item.materialTableBytes*2
+            }
+        }
+        return total
+    }
     static func accepts(_ key:V15MeshUploadKey,epoch:UInt64,currentEpoch:UInt64,
                         wanted:Set<V15MeshUploadKey>)->Bool{
         epoch==currentEpoch && wanted.contains(key)
     }
+}
+
+struct V15MeshTableKey:Hashable{
+    let layer:V15MeshUploadLayer
+    let revision:String
 }

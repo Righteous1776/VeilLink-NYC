@@ -3259,7 +3259,7 @@ private struct V15MassingFrameReply{
 
 private struct V15MeshUploadResult{
     let key:V15MeshUploadKey
-    let geometry,attributes:MTLBuffer?
+    let geometry,attributes,materialTable,materialIDs:MTLBuffer?
     let succeeded:Bool
 }
 private struct V15MeshUploadReply{
@@ -4246,10 +4246,17 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             let items=staticSnapshot.chunks.map{V15MeshUploadItem(layer:.ground,chunk:$0)}
                 +scenery.chunks.map{V15MeshUploadItem(layer:.scenery,chunk:$0)}
                 +street.chunks.map{V15MeshUploadItem(layer:.street,chunk:$0)}
-            let wanted=Set(items.map(\.key))
+            let itemByKey=Dictionary(uniqueKeysWithValues:items.map{($0.key,$0)})
+            let wanted=Set(itemByKey.keys)
             if let reply=meshUploadMailbox.take(){
                 for result in reply.results where V15MeshUploadBatch.accepts(result.key,epoch:reply.epoch,currentEpoch:frameEpoch,wanted:wanted){
                     guard result.succeeded else{allocationError=true;continue}
+                    guard let item=itemByKey[result.key] else{continue}
+                    if item.needsMaterial{
+                        guard let table=result.materialTable,let ids=result.materialIDs else{allocationError=true;continue}
+                        let binding=item.layer == .ground ? staticMaterials:sceneryMaterials
+                        guard binding.installCandidate(item.chunk,table:table,ids:ids) else{allocationError=true;continue}
+                    }
                     let id=result.key.id,revision=result.key.revision
                     switch result.key.layer{
                     case .ground:
@@ -4281,18 +4288,24 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 case .scenery:ready=sceneryRevisions[id]==revision
                 case .street:ready=streetRevisions[id]==revision
                 }
-                if !ready{missing.append(item)}
+                let materialReady = !item.needsMaterial || (item.layer == .ground ? staticMaterials:sceneryMaterials).candidateReady(item.chunk)
+                if !ready || !materialReady{missing.append(item)}
             }
             meshUploadPending = !missing.isEmpty
             if meshUploadPending && !allocationError && !meshUploadMailbox.busy{
                 let batch=V15MeshUploadBatch.select(missing,physical:physicalIDs)
                 // Bound source retention and the complete GPU copies. No
                 // new residency allowance and no split of a geometry/attribute pair.
-                let charge=batch.reduce(0){$0+$1.chunk.residentBytes+$1.bytes}
+                let groundTables=staticMaterials.candidateTables,sceneryTables=sceneryMaterials.candidateTables
+                var residentTables=[V15MeshTableKey:MTLBuffer]()
+                for (key,buffer) in groundTables{residentTables[.init(layer:.ground,revision:key)]=buffer}
+                for (key,buffer) in sceneryTables{residentTables[.init(layer:.scenery,revision:key)]=buffer}
+                let charge=V15MeshUploadBatch.reservation(batch,residentTables:Set(residentTables.keys))
+                let initialTables=residentTables
                 if let finish=reserveAllocation(charge){
                     let lease=V15MassingAllocation(finish)
                     let admitted=meshUploadMailbox.start(on:meshUploadWorker){
-                        var results=[V15MeshUploadResult]()
+                        var results=[V15MeshUploadResult](),tables=initialTables
                         for item in batch{
                             let chunk=item.chunk
                             let geometry=chunk.vertices.withUnsafeBufferPointer{pointer->MTLBuffer? in
@@ -4306,10 +4319,29 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                                     return device.makeBuffer(bytes:base,length:raw.count,options:.storageModeShared)
                                 }
                             }else{attributes=nil}
+                            var materialTable:MTLBuffer?,materialIDs:MTLBuffer?
+                            if item.needsMaterial,let revision=chunk.materialRevision,
+                               chunk.materialIDs.count==chunk.vertices.count/3,!chunk.materialTable.isEmpty{
+                                let key=V15MeshTableKey(layer:item.layer,revision:revision)
+                                if tables[key]==nil{
+                                    let values=chunk.materialTable.flatMap(V11MaterialGPU.encode)
+                                    tables[key]=values.withUnsafeBufferPointer{pointer->MTLBuffer? in
+                                        guard let base=pointer.baseAddress else{return nil}
+                                        return device.makeBuffer(bytes:base,length:pointer.count*16,options:.storageModeShared)
+                                    }
+                                }
+                                materialTable=tables[key]
+                                materialIDs=chunk.materialIDs.withUnsafeBufferPointer{pointer->MTLBuffer? in
+                                    guard let base=pointer.baseAddress else{return nil}
+                                    return device.makeBuffer(bytes:base,length:item.materialIDBytes,options:.storageModeShared)
+                                }
+                            }
                             let success=(chunk.vertices.isEmpty || geometry != nil) &&
-                                (item.layer == .street || chunk.attributes.isEmpty || attributes != nil)
+                                (item.layer == .street || chunk.attributes.isEmpty || attributes != nil) &&
+                                (!item.needsMaterial || (materialTable != nil && materialIDs != nil))
                             results.append(.init(key:item.key,geometry:success ? geometry:nil,
-                                attributes:success ? attributes:nil,succeeded:success))
+                                attributes:success ? attributes:nil,materialTable:success ? materialTable:nil,
+                                materialIDs:success ? materialIDs:nil,succeeded:success))
                         }
                         return .init(epoch:frameEpoch,allocation:lease,results:results)
                     }
@@ -4503,7 +4535,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // installation. Existing far-only draw bindings may still be lazy.
         if separateSimulation{
             for chunk in physicalGround where !chunk.materialIDs.isEmpty{
-                if !staticMaterials.prepare(chunk,device:device,reserve:reserveAllocation){allocationError=true}
+                if !chunk.attributes.isEmpty && !staticMaterials.candidateReady(chunk){allocationError=true}
             }
         }
         if allocationDeferred || (simulation.candidate && allocationError){deferResourceFrame(now:now,urgent:!allocationDeferred);return}
@@ -4799,7 +4831,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             if !chunk.attributes.isEmpty {
                 guard let attributes=staticAttributeBuffers[chunk.id] else{continue}
                 if !chunk.materialIDs.isEmpty {
-                    guard staticMaterials.bind(chunk,device:device,encoder:encoder,reserve:reserveAllocation) else{allocationError=true;continue}
+                    let materialBound=separateSimulation ? staticMaterials.bindCandidate(chunk,encoder:encoder):staticMaterials.bind(chunk,device:device,encoder:encoder,reserve:reserveAllocation)
+                    guard materialBound else{allocationError=true;continue}
                     selectMeshPipeline(2)
                 }else{selectMeshPipeline(1)}
                 encoder.setVertexBuffer(attributes,offset:0,index:4)
@@ -4825,7 +4858,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             if !chunk.attributes.isEmpty {
                 guard let attributes=sceneryAttributeBuffers[chunk.id] else{continue}
                 if !chunk.materialIDs.isEmpty {
-                    guard sceneryMaterials.bind(chunk,device:device,encoder:encoder,reserve:reserveAllocation) else{allocationError=true;continue}
+                    let materialBound=separateSimulation ? sceneryMaterials.bindCandidate(chunk,encoder:encoder):sceneryMaterials.bind(chunk,device:device,encoder:encoder,reserve:reserveAllocation)
+                    guard materialBound else{allocationError=true;continue}
                     selectMeshPipeline(2)
                 }else{selectMeshPipeline(1)}
                 encoder.setVertexBuffer(attributes,offset:0,index:4)

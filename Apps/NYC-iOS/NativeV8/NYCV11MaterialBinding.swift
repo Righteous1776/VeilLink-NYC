@@ -6,10 +6,39 @@ import Foundation
 final class V11MaterialBinding {
     private var table:MTLBuffer?
     private var ids=[V8CellID:MTLBuffer]()
-    var bytes:Int{(table?.length ?? 0)+ids.values.reduce(0){$0+$1.length}}
-    var trackedBuffers:[MTLBuffer]{Array(ids.values)+(table.map{[$0]} ?? [])}
-    func clear(){table=nil;ids.removeAll()}
-    func retain(_ cells:Set<V8CellID>){ids=ids.filter{cells.contains($0.key)}}
+    // Candidate path publishes a complete immutable cell binding only.
+    private struct PreparedCell{let revision,tableRevision:String;let ids:MTLBuffer}
+    private var prepared=[V8CellID:PreparedCell]()
+    private var preparedTables=[String:MTLBuffer]()
+    var candidateTables:[String:MTLBuffer]{preparedTables}
+    func candidateReady(_ chunk:V8LineChunk)->Bool{
+        guard let key=chunk.materialRevision,let cell=prepared[chunk.id] else{return false}
+        return cell.revision==chunk.revision && cell.tableRevision==key && preparedTables[key] != nil
+    }
+    func installCandidate(_ chunk:V8LineChunk,table buffer:MTLBuffer,ids indices:MTLBuffer)->Bool{
+        guard let key=chunk.materialRevision,!chunk.materialIDs.isEmpty,
+              chunk.materialIDs.count==chunk.vertices.count/3,
+              buffer.length==chunk.materialTable.count*V11MaterialGPU.vectorsPerMaterial*16,
+              indices.length==chunk.materialIDs.count*2 else{return false}
+        preparedTables[key]=buffer
+        prepared[chunk.id] = .init(revision:chunk.revision,tableRevision:key,ids:indices)
+        return true
+    }
+    func bindCandidate(_ chunk:V8LineChunk,encoder:MTLRenderCommandEncoder)->Bool{
+        guard candidateReady(chunk),let cell=prepared[chunk.id],let buffer=preparedTables[cell.tableRevision] else{return false}
+        encoder.setVertexBuffer(cell.ids,offset:0,index:5)
+        encoder.setFragmentBuffer(buffer,offset:0,index:8)
+        return true
+    }
+    var bytes:Int{trackedBuffers.reduce(0){$0+$1.length}}
+    var trackedBuffers:[MTLBuffer]{Array(ids.values)+(table.map{[$0]} ?? [])+prepared.values.map(\.ids)+Array(preparedTables.values)}
+    func clear(){table=nil;ids.removeAll();prepared.removeAll();preparedTables.removeAll()}
+    func retain(_ cells:Set<V8CellID>){
+        ids=ids.filter{cells.contains($0.key)}
+        prepared=prepared.filter{cells.contains($0.key)}
+        let used=Set(prepared.values.map(\.tableRevision))
+        preparedTables=preparedTables.filter{used.contains($0.key)}
+    }
     func prepare(_ chunk:V8LineChunk,device:MTLDevice,reserve:((Int)->(() -> Void)?)?=nil)->Bool{
         guard !chunk.materialIDs.isEmpty,chunk.materialIDs.count==chunk.vertices.count/3,!chunk.materialTable.isEmpty else{return false}
         if table==nil {

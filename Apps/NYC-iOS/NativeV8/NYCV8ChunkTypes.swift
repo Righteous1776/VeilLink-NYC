@@ -30,12 +30,15 @@ struct V8LineChunk {
     let materialTable:[V11MaterialDescriptor]
     let attributes:Data
     let revision:String
+    // Identity of the immutable descriptor table, scoped to the opened pack.
+    let materialRevision:String?
     // Immutable local bounds are built once with the decoded chunk, never
     // by scanning mesh vertices on the render thread for each shadow pass.
     let shadowBounds:(lo:SIMD3<Float>,hi:SIMD3<Float>)?
-    init(id:V8CellID,vertices:[SIMD4<Float>],materialIDs:[UInt16]=[],materialTable:[V11MaterialDescriptor]=[],attributes:Data=Data(),revision:String?=nil){
+    init(id:V8CellID,vertices:[SIMD4<Float>],materialIDs:[UInt16]=[],materialTable:[V11MaterialDescriptor]=[],attributes:Data=Data(),revision:String?=nil,materialRevision:String?=nil){
         self.id=id;self.vertices=vertices;self.materialIDs=materialIDs;self.materialTable=materialTable;self.attributes=attributes
         self.revision=revision ?? (vertices.isEmpty ? "empty":UUID().uuidString)
+        self.materialRevision=materialTable.isEmpty ? nil:(materialRevision ?? UUID().uuidString)
         var lo=SIMD3<Float>(repeating:.infinity),hi=SIMD3<Float>(repeating:-.infinity)
         var finite = !vertices.isEmpty
         for v in vertices {

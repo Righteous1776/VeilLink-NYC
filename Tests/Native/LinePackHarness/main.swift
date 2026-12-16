@@ -261,3 +261,29 @@ do{
     precondition(V15MeshUploadBatch.select([],physical:[]).isEmpty)
 }
 print("V15 MESH exact layer/revision admission and bounded physical-first upload batches PASS")
+
+
+// An opened pack shares one table identity across cells, while distinct
+// pack generations and layers never reuse a stale GPU descriptor table.
+do{
+    let descriptor=V11MaterialDescriptor(family:"standard",baseRGB:0,legacyRGB:0,emissiveRGB:0,
+        roughness:0.5,metalness:0,opacity:1,alphaTest:0,emissiveIntensity:0,side:0,
+        transparent:false,nodeColor:false,nodeEmission:false,textureReferenced:false,parameters:[:])
+    func make(_ id:Int32,_ layer:V15MeshUploadLayer,_ revision:String)->V15MeshUploadItem{
+        .init(layer:layer,chunk:.init(id:.init(x:id,z:0),
+            vertices:Array(repeating:SIMD4<Float>.zero,count:3),materialIDs:[0],
+            materialTable:[descriptor],attributes:Data(repeating:0,count:36),revision:"cell-\(id)",materialRevision:revision))
+    }
+    let a=make(1,.ground,"pack-A"),b=make(2,.ground,"pack-A")
+    let other=make(3,.scenery,"pack-A"),changed=make(4,.ground,"pack-B")
+    precondition(a.needsMaterial && a.materialIDBytes==2 && a.materialTableBytes==128)
+    let base=[a,b].reduce(0){$0+$1.chunk.residentBytes+$1.bytes}
+    precondition(V15MeshUploadBatch.reservation([a,b],residentTables:[])==base+256)
+    precondition(V15MeshUploadBatch.reservation([a,b],residentTables:[.init(layer:.ground,revision:"pack-A")])==base)
+    let all=[a,b,other,changed]
+    let raw=all.reduce(0){$0+$1.chunk.residentBytes+$1.bytes}
+    precondition(V15MeshUploadBatch.reservation(all,residentTables:[])==raw+3*256)
+    let street=make(1,.street,"pack-A")
+    precondition(!street.needsMaterial && street.materialTableBytes==0 && street.materialIDBytes==0)
+}
+print("V15 MESH shared descriptor table generation and exact reservation PASS")
