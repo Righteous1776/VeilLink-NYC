@@ -327,6 +327,7 @@ final class V12PedestrianSimulation {
     }
     private(set) var reservationChecks:UInt64=0
     private(set) var reservationConflicts:UInt64=0
+    private(set) var headOnYields:UInt64=0
     private(set) var spawned=0
     private(set) var retired=0
     private(set) var transitions=0
@@ -703,6 +704,7 @@ final class V12PedestrianSimulation {
         // The rotating order is derived from the checkpointed tick, so
         // competing actors get deterministic priority across save/restore.
         let old=people.map{pose($0)}
+        let oldRoutes=people.map(\.route)
         var reservations=V15PedestrianTickReservations()
         defer{
             reservationChecks &+= reservations.checks
@@ -721,6 +723,31 @@ final class V12PedestrianSimulation {
                 }
             }}
             return false
+        }
+        // Compare the bounded segment to immutable neighbor positions.
+        // A legacy overlap may improve gradually, but not get any worse.
+        func blockingNeighbors(_ movement:V15PedestrianTickReservations.Movement)->[Int]{
+            let c=Self.neighborCell(movement.start.x,movement.start.y)
+            var blocked:[Int]=[]
+            let separation=V15PedestrianTickReservations.separation
+            for dx in -1...1{for dz in -1...1{
+                for j in neighbors[.init(x:c.x+Int32(dx),z:c.z+Int32(dz))] ?? []{
+                    let o=old[j]
+                    if o.id==movement.actor{continue}
+                    avoidanceChecks &+= 1
+                    let position=SIMD2(o.x,o.z)
+                    let stationary=V15PedestrianTickReservations.Movement(actor:o.id,start:position,end:position)
+                    guard let minimum=V15PedestrianTickReservations.minimumSeparation(movement,stationary) else{
+                        blocked.append(j);continue
+                    }
+                    let before=hypot(movement.start.x-o.x,movement.start.y-o.z)
+                    let after=hypot(movement.end.x-o.x,movement.end.y-o.z)
+                    if before<separation{
+                        if minimum<before-1e-8 || after<=before+1e-8{blocked.append(j)}
+                    }else if minimum<separation-1e-8{blocked.append(j)}
+                }
+            }}
+            return blocked
         }
         let first=people.isEmpty ? 0:Int(tick % UInt64(people.count))
         for offset in people.indices {
@@ -767,9 +794,49 @@ final class V12PedestrianSimulation {
             let approachingParked=parkedObstacles.contains{$0.approaches(px,pz,fromX:point.x,fromZ:point.z)}
             let start=SIMD2(point.x,point.z)
             let motion=V15PedestrianTickReservations.Movement(actor:p.id,start:start,end:SIMD2(px,pz))
-            if approachingPlayer || approachingParked || occupied(px,pz,p.id) ||
+            let blocked=blockingNeighbors(motion)
+            if approachingPlayer || approachingParked || !blocked.isEmpty ||
                 !reservations.reserve(motion) {
                 p.speed=0
+                // A fixed directed sidewalk can deadlock in a head-on pair.
+                // Only the higher identity yields, only on an explicitly
+                // linked exact reverse sidewalk, and only when its real
+                // retreat passes the original player/parked and movement
+                // reservations. A crossing or approximate reverse is never
+                // eligible. Route ownership changes at the same position,
+                // then a normal bounded displacement happens on that route.
+                if !approachingPlayer,!approachingParked,r.spawnable,!r.crossing,
+                   let reverse=r.links.first(where:{index in
+                       let n=routes[index]
+                       return n.spawnable && !n.crossing &&
+                           n.ax==r.bx && n.az==r.bz && n.bx==r.ax && n.bz==r.az
+                   }),
+                   blocked.contains(where:{j in
+                       guard oldRoutes[j]==reverse,old[j].id<p.id else{return false}
+                       let dx=old[j].x-point.x,dz=old[j].z-point.z
+                       return dx*(r.bx-r.ax)+dz*(r.bz-r.az)>0
+                   }){
+                    var retreat=p
+                    retreat.route=reverse
+                    let n=routes[reverse],offset=max(0,min(n.length,n.length-p.s))
+                    retreat.s=min(n.length,offset+preferred*elapsed)
+                    let moved=retreat.s-offset
+                    let q=pose(retreat)
+                    let retreatMotion=V15PedestrianTickReservations.Movement(
+                        actor:p.id,start:start,end:SIMD2(q.x,q.z))
+                    let playerBlocked=playerRadius>0 &&
+                        hypot(q.x-x,q.z-z)<playerRadius+0.55 &&
+                        hypot(q.x-x,q.z-z)<hypot(point.x-x,point.z-z)
+                    let parkedBlocked=parkedObstacles.contains{
+                        $0.approaches(q.x,q.z,fromX:point.x,fromZ:point.z)
+                    }
+                    if moved>1e-8,!playerBlocked,!parkedBlocked,
+                       blockingNeighbors(retreatMotion).isEmpty,reservations.reserve(retreatMotion){
+                        retreat.speed=moved/elapsed;retreat.distance+=moved
+                        retreat.visits &+= 1;retreat.itinerary=nil
+                        p=retreat;transitions+=1;headOnYields &+= 1
+                    }
+                }
             } else {
                 let moved=proposed-p.s;p.s=proposed;p.speed=moved/elapsed;p.distance+=moved
                 if p.s>=r.length-1e-8 {
