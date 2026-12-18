@@ -262,7 +262,7 @@ final class NYCV8PreviewModel: ObservableObject {
         }
         guard let reason else{return}
         status="FAIL: "+reason
-        Logger(subsystem:"com.zeostudio.VeilLinkNYC",category:"V8Native").error("V8_RUNTIME_FAILURE session=\(journal.session,privacy:.public) reason=\(reason,privacy:.public)")
+        Logger(subsystem:"com.zeostudio.VeilLinkNYC",category:"V8Native").error("V8_RUNTIME_FAILURE session=\(self.journal.session,privacy:.public) reason=\(reason,privacy:.public)")
         persist()
     }
     // Only the explicit recording session enables battery monitoring.
