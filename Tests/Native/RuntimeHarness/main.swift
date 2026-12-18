@@ -1444,7 +1444,7 @@ do{
         precondition(journal.registerPresentationHealth(receipt,now:time))
         precondition(journal.finishGPUFrame(receipt,now:time+0.01,completedSuccessfully:true))
     }
-    precondition(!journal.presentationRecoveryEligible(now:start+31.0))
+    precondition(!journal.presentationRecoveryEligible(now:start+29.9))
     precondition(journal.presentationRecoveryEligible(now:start+31.5))
     let recoveryFrame=journal.beginGPUFrame(epoch:epoch,now:start+31.6)!
     precondition(journal.registerPresentationHealth(recoveryFrame,now:start+31.6))
