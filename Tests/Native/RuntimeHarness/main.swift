@@ -1584,8 +1584,9 @@ do{
     }
     let first=frame(1)
     precondition(j.observePresentationHealth(first,time:1.02,now:1.03).accepted)
-    precondition(j.consumeRecoveryProgress(now:1.04,requiresDisplay:true))
-    precondition(!j.consumeRecoveryProgress(now:1.05,requiresDisplay:true))
+    // A first frame is still in the startup phase. Recovery progress only
+    // counts once the owner has published a second running-world frame.
+    precondition(!j.consumeRecoveryProgress(now:1.04,requiresDisplay:true))
     let second=frame(2)
     precondition(j.observePresentationHealth(second,time:2.02,now:2.03).accepted)
     precondition(j.consumeRecoveryProgress(now:2.04,requiresDisplay:true))
