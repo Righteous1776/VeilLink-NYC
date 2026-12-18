@@ -1569,3 +1569,30 @@ do{
     precondition(j.consumeRecoveryProgress(now:3.1,requiresDisplay:false))
     print("V15_RECOVERY_PROGRESS PASS")
 }
+
+do{
+    let j=V8RuntimeJournal()
+    j.transition(.streaming)
+    let epoch=j.scope()
+    precondition(j.expectSimulation(now:1))
+    func frame(_ now:Double)->V8RuntimeJournal.GPUReceipt{
+        let r=j.beginGPUFrame(epoch:epoch,now:now)!
+        precondition(j.registerPresentationHealth(r,now:now))
+        let evidence=scene(epoch,mass:240,ground:240,session:j.session)
+        precondition(j.completeScene(r,evidence:evidence,issue:nil,now:now+0.01).qualified)
+        return r
+    }
+    let first=frame(1)
+    precondition(j.observePresentationHealth(first,time:1.02,now:1.03).accepted)
+    precondition(j.consumeRecoveryProgress(now:1.04,requiresDisplay:true))
+    precondition(!j.consumeRecoveryProgress(now:1.05,requiresDisplay:true))
+    let second=frame(2)
+    precondition(j.observePresentationHealth(second,time:2.02,now:2.03).accepted)
+    precondition(j.consumeRecoveryProgress(now:2.04,requiresDisplay:true))
+    precondition(!j.consumeRecoveryProgress(now:2.05,requiresDisplay:false))
+    j.setSurfacePaused(true,now:3)
+    precondition(j.consumeRecoveryProgress(now:3.1,requiresDisplay:false)==false)
+    j.setSurfacePaused(false,now:4)
+    precondition(j.consumeRecoveryProgress(now:4.1,requiresDisplay:false)==false)
+    print("V15_RECOVERY_PROGRESS PASS exact scene advance, paired display receipt, duplicate rejection and lifecycle invalidation")
+}
