@@ -2044,7 +2044,12 @@ private struct NYCV8SessionScreen: View {
             model.sampleQAEvidence()
             model.expirePendingPhoto(now:ProcessInfo.processInfo.systemUptime)
             let healthNow=ProcessInfo.processInfo.systemUptime
-            let healthy=model.journal.currentPhase() == .running && model.journal.hasCurrentRenderProof()
+            #if targetEnvironment(simulator)
+            let requiresDisplay=false
+            #else
+            let requiresDisplay=true
+            #endif
+            let healthy = !paused && model.journal.consumeRecoveryProgress(now:healthNow,requiresDisplay:requiresDisplay)
             recovery.sample(now:healthNow,active:!paused,healthy:healthy)
             let resumeRecovery=model.journal.eligibleForRecovery()
             let presentationRecovery=model.journal.presentationRecoveryEligible(now:healthNow)

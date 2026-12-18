@@ -1444,7 +1444,8 @@ do{
         precondition(journal.registerPresentationHealth(receipt,now:time))
         precondition(journal.finishGPUFrame(receipt,now:time+0.01,completedSuccessfully:true))
     }
-    precondition(!journal.presentationRecoveryEligible(now:start+29.9))
+    precondition(!journal.presentationRecoveryEligible(now:start+30.49))
+    precondition(journal.presentationRecoveryEligible(now:start+30.5))
     precondition(journal.presentationRecoveryEligible(now:start+31.5))
     let recoveryFrame=journal.beginGPUFrame(epoch:epoch,now:start+31.6)!
     precondition(journal.registerPresentationHealth(recoveryFrame,now:start+31.6))
@@ -1548,4 +1549,23 @@ do{
         precondition(j.diagnosticSnapshot().startupPresentation?.receipt==good.id)
     }
     print("V15_LEGACY_STARTUP_PRESENTATION PASS no proof for unqualified or diagnostic terrain, exact paired urban receipt in both callback orders")
+}
+
+do{
+    let j=V8RuntimeJournal()
+    j.transition(.streaming)
+    let e=j.scope()
+    precondition(j.expectSimulation(now:1))
+    for i in 1...3{
+        let now=Double(i)
+        j.pulseSimulation(epoch:e,now:now)
+        let r=j.beginGPUFrame(epoch:e,now:now)!
+        precondition(j.registerPresentationHealth(r,now:now))
+        precondition(j.completeScene(r,evidence:scene(e,mass:200,ground:200,session:j.session),issue:nil,now:now+0.01).qualified)
+        if i<3{precondition(j.observePresentationHealth(r,time:now+0.02,now:now+0.03).accepted)}
+        precondition(j.consumeRecoveryProgress(now:now+0.04,requiresDisplay:true)==(i==2))
+        precondition(!j.consumeRecoveryProgress(now:now+0.05,requiresDisplay:true))
+    }
+    precondition(j.consumeRecoveryProgress(now:3.1,requiresDisplay:false))
+    print("V15_RECOVERY_PROGRESS PASS")
 }

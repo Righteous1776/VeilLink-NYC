@@ -329,6 +329,24 @@ final class V8RuntimeJournal {
     }
     private var lastSceneEvidence:SceneEvidence?
     private var lastSceneReceipt:UInt64?
+    private var qualifiedAt:Double?
+    private var sampledScene:UInt64=0
+    private var sampledDisplay:UInt64=0
+    func consumeRecoveryProgress(now:Double,requiresDisplay:Bool)->Bool{
+        lock.lock();defer{lock.unlock()}
+        guard phase == .running,activeRenderWatchLocked(),renderProofEpoch==epoch,
+              simulationEpoch==epoch,let pulse=simulationHeartbeat,now>=pulse,now-pulse<=2,
+              let at=qualifiedAt,now>=at,now-at<=2,
+              let frame=lastSceneReceipt,frame>sampledScene else{return false}
+        if requiresDisplay{
+            guard let h=presentationHealth,h.epoch==epoch,!h.snapshot.gapActive,
+                  let shown=h.snapshot.lastPresentedFrame,shown>sampledDisplay,
+                  let time=h.snapshot.lastPresentationUptime,now>=time-0.05,now-time<=2 else{return false}
+            sampledDisplay=shown
+        }
+        sampledScene=frame
+        return true
+    }
     private var retirementEpoch:UInt64?
     private var retirementACK=Set<RetirementOwner>()
     func beginRetirement()->UInt64{
@@ -439,6 +457,7 @@ final class V8RuntimeJournal {
         lock.lock();defer{lock.unlock()}
         guard now.isFinite,activeRenderWatchLocked(),firstFrameMS != nil,
               outstanding.isEmpty,presentationHealth?.epoch==epoch,
+              presentationHealth?.secondWindow(now:now)==true,
               let sample=presentationHealth?.snapshot,sample.gapActive,
               sample.completedSincePresentation >= V15PresentationHealth.minimumCompletions*2,
               let presented=sample.lastPresentationUptime,
@@ -687,7 +706,7 @@ final class V8RuntimeJournal {
         // Out-of-order completions may retire their own leases but never
         // replace a newer proof record.
         if lastSceneReceipt.map({receipt.id>$0}) ?? true {
-            lastSceneEvidence=evidence;lastSceneReceipt=receipt.id
+            lastSceneEvidence=evidence;lastSceneReceipt=receipt.id;qualifiedAt=now
         }
         let newEpoch=renderProofEpoch != epoch
         if newEpoch {
@@ -865,6 +884,13 @@ struct V15PresentationHealth {
     private var lastPresentationUptime:Double?
     private var lastGPUCompletionUptime:Double?
     private var gapActive=false
+    private var gapStart:Double?
+    private var gapCount:UInt64=0
+    private var observedAt:Double?
+    func secondWindow(now:Double)->Bool{
+        guard let start=gapStart,now-start>=Self.gapSeconds else{return false}
+        return successfulGPU>=gapCount && successfulGPU-gapCount>=Self.minimumCompletions
+    }
     init(epoch:UInt64){self.epoch=epoch}
     private mutating func changed(){revision &+= 1}
     var snapshot:Snapshot{
@@ -905,7 +931,7 @@ struct V15PresentationHealth {
             return (false,false)
         }
         row.presented=true;observed &+= 1
-        lastPresentedFrame=frame;lastPresentationUptime=time
+        lastPresentedFrame=frame;lastPresentationUptime=time;observedAt=now;gapStart=nil
         completedSincePresentation=0
         if row.completed{pending.removeValue(forKey:frame)}else{pending[frame]=row}
         // A delayed old display timestamp is not a fresh recovery.
@@ -917,10 +943,13 @@ struct V15PresentationHealth {
     @discardableResult mutating func check(now:Double)->Bool{
         guard now.isFinite,now>=0,registered>0 else{return false}
         if activeSince==nil{activeSince=now}
-        guard !gapActive,completedSincePresentation>=Self.minimumCompletions,
+        guard gapStart==nil,completedSincePresentation>=Self.minimumCompletions,
               let activeSince,let gpu=lastGPUCompletionUptime,now>=gpu,
               now-gpu<=Self.recentGPUSeconds,
               now-max(activeSince,lastPresentationUptime ?? activeSince)>=Self.gapSeconds else{return false}
+        if let observedAt,now-observedAt<Self.gapSeconds{return false}
+        gapStart=now;gapCount=successfulGPU
+        guard !gapActive else{return false}
         gapActive=true;episodes &+= 1;changed();return true
     }
 }
@@ -1656,8 +1685,9 @@ final class V12RecoveryBudget {
     private var attempts:[Double]=[]
     private var episodeAttempted=false
     func sample(now:Double,active:Bool,healthy:Bool){
-        guard now.isFinite,active else{previous=nil;return}
-        let delta=previous.map{max(0,min(2,now-$0))} ?? 0
+        guard now.isFinite,active else{previous=nil;healthySeconds=0;return}
+        let delta=previous.map{now-$0} ?? 0
+        guard delta>=0,delta<=2 else{previous=now;healthySeconds=0;return}
         previous=now;activeSeconds+=delta
         attempts.removeAll{activeSeconds-$0>=600}
         if healthy {
