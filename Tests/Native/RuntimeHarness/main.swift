@@ -1354,3 +1354,160 @@ do{
     precondition(!journal.acceptsReport(epoch:current,terminal:true))
 }
 print("V15_TERMINAL_REPORT PASS exact failed epoch can report, ordinary and retired callbacks denied")
+
+
+// Presentation callbacks are a separate source of evidence. Exercise
+// exact receipt pairing, GPU-only gaps, recovery, bounded storage and
+// lifecycle fences without simulating physical display output.
+do{
+    var health=V15PresentationHealth(epoch:5)
+    precondition(health.snapshot.valid && health.snapshot.registered==0)
+    precondition(!health.check(now:50))
+    precondition(health.register(frame:1,now:1))
+    precondition(!health.register(frame:1,now:1))
+    precondition(health.observe(frame:1,time:1.01,now:1.02).accepted)
+    health.complete(frame:1,success:true,now:1.03)
+    precondition(health.snapshot.observed==1 && health.snapshot.successfulGPU==1 && health.snapshot.pending==0)
+    precondition(!health.observe(frame:1,time:1.04,now:1.05).accepted)
+    precondition(health.register(frame:2,now:2))
+    health.complete(frame:2,success:true,now:2.01)
+    precondition(health.observe(frame:2,time:2.02,now:2.03).accepted)
+    precondition(health.snapshot.pending==0 && health.snapshot.valid)
+    precondition(health.register(frame:3,now:3))
+    precondition(!health.observe(frame:3,time:Double.nan,now:3.01).accepted)
+    precondition(!health.observe(frame:3,time:4,now:3.01).accepted)
+    precondition(!health.observe(frame:3,time:1,now:3.01).accepted)
+    health.complete(frame:3,success:false,now:3.02)
+    precondition(!health.observe(frame:3,time:3.03,now:3.04).accepted)
+    precondition(health.snapshot.cancelled==1 && health.snapshot.observed==2)
+    precondition(!health.check(now:3.1))
+    for id in 4...40 {
+        let time=3+Double(id-3)*0.4
+        precondition(health.register(frame:UInt64(id),now:time))
+        health.complete(frame:UInt64(id),success:true,now:time+0.01)
+    }
+    precondition(health.snapshot.completedSincePresentation==37)
+    precondition(!health.check(now:18.09))
+    precondition(health.check(now:18.11))
+    precondition(health.snapshot.gapActive && health.snapshot.episodes==1)
+    precondition(!health.check(now:18.2))
+    // A very delayed old presentation is an observation, not a fresh recovery.
+    let delayed=health.observe(frame:30,time:13.81,now:18.3)
+    precondition(delayed.accepted && !delayed.recovered && health.snapshot.gapActive)
+    precondition(health.register(frame:41,now:18.4))
+    health.complete(frame:41,success:true,now:18.41)
+    let fresh=health.observe(frame:41,time:18.42,now:18.43)
+    precondition(fresh.accepted && fresh.recovered)
+    precondition(!health.snapshot.gapActive && health.snapshot.recoveries==1 && health.snapshot.valid)
+    precondition(!health.observe(frame:40,time:18,now:18.44).accepted)
+
+    var bounded=V15PresentationHealth(epoch:8)
+    for i in 1...512 {
+        precondition(bounded.register(frame:UInt64(i),now:Double(i)))
+        bounded.complete(frame:UInt64(i),success:true,now:Double(i))
+    }
+    precondition(bounded.snapshot.pending==64 && bounded.snapshot.evicted==448)
+    precondition(!bounded.observe(frame:1,time:1,now:512).accepted)
+    precondition(bounded.snapshot.valid)
+    // Old completions with no recently successful GPU command cannot
+    // independently label a presentation gap.
+    precondition(!bounded.check(now:1000))
+    precondition(!bounded.check(now:1030))
+    print("V15_PRESENTATION_HEALTH_VALUE PASS exact callback identity, order, invalid/cancelled timestamps, bounded missing callbacks, GPU-only gap and timely recovery")
+}
+
+do{
+    let journal=V8RuntimeJournal()
+    journal.transition(.streaming)
+    let epoch=journal.scope()
+    let start=ProcessInfo.processInfo.systemUptime
+    let receipt=journal.beginGPUFrame(epoch:epoch,now:start)!
+    precondition(journal.registerStartupPresentation(receipt))
+    precondition(journal.registerPresentationHealth(receipt,now:start))
+    precondition(!journal.registerPresentationHealth(receipt,now:start))
+    let startup=journal.completeLegacyScene(receipt,massing:500,triangles:500,issue:nil,resourcesReady:true,now:start)
+    precondition(startup.accepted && startup.first)
+    precondition(journal.diagnosticSnapshot().startupPresentation==nil)
+    precondition(journal.observePresentationHealth(receipt,time:start+0.01,now:start+0.02).accepted)
+    precondition(journal.observeStartupPresentation(receipt,time:start+0.01,now:start+0.02))
+    precondition(journal.diagnosticSnapshot().startupPresentation?.scene=="urban")
+    precondition(!journal.completeLegacyScene(receipt,massing:500,triangles:500,issue:nil,resourcesReady:true,now:start+0.03).accepted)
+    precondition(!journal.checkPresentationGap(now:start+0.1))
+    for i in 1...40{
+        let time=start+Double(i)*0.4
+        let r=journal.beginGPUFrame(epoch:epoch,now:time)!
+        precondition(journal.registerPresentationHealth(r,now:time))
+        precondition(journal.completeLegacyScene(r,massing:500,triangles:500,issue:nil,resourcesReady:true,now:time+0.01).accepted)
+    }
+    precondition(journal.checkPresentationGap(now:start+16.1))
+    precondition(journal.currentPhase() == .running && journal.accepts(epoch))
+    let gap=journal.diagnosticSnapshot()
+    precondition(gap.presentationHealth?.gapActive==true && gap.presentationHealth?.episodes==1)
+    precondition(gap.critical.contains{$0.kind=="presentationGap"})
+    precondition(gap.firstFault==nil)
+    let r=journal.beginGPUFrame(epoch:epoch,now:start+16.2)!
+    precondition(journal.registerPresentationHealth(r,now:start+16.2))
+    precondition(journal.observePresentationHealth(r,time:start+16.21,now:start+16.22).recovered)
+    precondition(journal.completeLegacyScene(r,massing:500,triangles:500,issue:nil,resourcesReady:true,now:start+16.23).accepted)
+    let recovered=journal.diagnosticSnapshot()
+    precondition(recovered.presentationHealth?.recoveries==1)
+    precondition(recovered.critical.contains{$0.kind=="presentationRecovered"})
+    precondition(V15DiagnosticSegments.merge(gap,with:recovered).presentationHealth==recovered.presentationHealth)
+    let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+    defer{try? FileManager.default.removeItem(at:folder)}
+    try V15DiagnosticSegments.write(recovered,folder:folder)
+    try V15DiagnosticSegments.write(gap,folder:folder)
+    let latest=folder.appendingPathComponent(journal.session+".json")
+    let persisted=try JSONDecoder().decode(V8RuntimeJournal.Diagnostics.self,from:Data(contentsOf:latest))
+    precondition(persisted.presentationHealth==recovered.presentationHealth)
+    journal.setSurfacePaused(true,now:start+17)
+    journal.setSurfacePaused(false,now:start+18)
+    let newEpoch=journal.scope()
+    precondition(journal.diagnosticSnapshot().presentationHealth==nil)
+    precondition(!journal.observePresentationHealth(r,time:start+19,now:start+19).accepted)
+    precondition(!journal.checkPresentationGap(now:start+100))
+    let resumed=journal.beginGPUFrame(epoch:newEpoch,now:start+101)!
+    precondition(journal.registerPresentationHealth(resumed,now:start+101))
+    precondition(journal.completeLegacyScene(resumed,massing:500,triangles:500,issue:nil,resourcesReady:true,now:start+101.01).accepted)
+    precondition(journal.diagnosticSnapshot().presentationHealth?.epoch==newEpoch)
+    var mismatched=journal.diagnosticSnapshot()
+    mismatched.presentationHealth=recovered.presentationHealth
+    var pending=[V8RuntimeJournal.Diagnostics]()
+    V15DiagnosticSegments.enqueue(mismatched,into:&pending)
+    precondition(pending.isEmpty)
+    do{
+        try V15DiagnosticSegments.write(mismatched,folder:folder)
+        preconditionFailure("cross-epoch presentation health accepted")
+    }catch{}
+    precondition(!journal.checkPresentationGap(now:start+101.1))
+    print("V15_PRESENTATION_HEALTH_JOURNAL PASS nonterminal gap, legacy actual startup pair, archive monotonicity and lifecycle fence")
+}
+
+do{
+    // Unqualified legacy geometry and diagnostic-only terrain must not
+    // create ordinary startup presentation proof, in either callback order.
+    for reverse in [false,true]{
+        let j=V8RuntimeJournal()
+        j.transition(.streaming)
+        let t=ProcessInfo.processInfo.systemUptime,e=j.scope()
+        let bad=j.beginGPUFrame(epoch:e,now:t)!
+        precondition(j.registerStartupPresentation(bad))
+        if reverse{precondition(!j.observeStartupPresentation(bad,time:t,now:t))}
+        precondition(j.completeLegacyScene(bad,massing:0,triangles:0,issue:nil,resourcesReady:false,now:t).accepted)
+        if !reverse{precondition(!j.observeStartupPresentation(bad,time:t,now:t))}
+        precondition(j.diagnosticSnapshot().startupPresentation==nil)
+        let diagnostic=j.beginGPUFrame(epoch:e,now:t+1)!
+        precondition(j.registerStartupPresentation(diagnostic))
+        if reverse{precondition(!j.observeStartupPresentation(diagnostic,time:t+1,now:t+1))}
+        precondition(j.completeLegacyScene(diagnostic,massing:0,triangles:0,issue:nil,resourcesReady:true,diagnosticTerrain:2000,now:t+1).first)
+        if !reverse{precondition(!j.observeStartupPresentation(diagnostic,time:t+1,now:t+1))}
+        precondition(j.diagnosticSnapshot().startupPresentation==nil)
+        let good=j.beginGPUFrame(epoch:e,now:t+2)!
+        precondition(j.registerStartupPresentation(good))
+        if reverse{precondition(!j.observeStartupPresentation(good,time:t+2,now:t+2))}
+        precondition(j.completeLegacyScene(good,massing:500,triangles:500,issue:nil,resourcesReady:true,now:t+2).accepted)
+        if !reverse{precondition(j.observeStartupPresentation(good,time:t+2,now:t+2))}
+        precondition(j.diagnosticSnapshot().startupPresentation?.receipt==good.id)
+    }
+    print("V15_LEGACY_STARTUP_PRESENTATION PASS no proof for unqualified or diagnostic terrain, exact paired urban receipt in both callback orders")
+}
