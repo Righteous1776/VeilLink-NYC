@@ -17,6 +17,51 @@ function analyze(data, expectedSha) {
     const q=p=>{if(!h.count)return null;let n=0;for(let i=0;i<501;i++){n+=h.bins[i];if(n>=Math.ceil(p*h.count))return {ms:i/2,saturated:i===500}}};
     return {count:h.count,p50:q(.5),p95:q(.95),p99:q(.99),overflow:h.bins[500]};
   }
+  // Epoch-scoped liveness evidence is independent of optional QA
+  // recording, continuous FPS and actual physical-display certification.
+  function runtimeHealth(d){
+    if(d==null)return null;
+    assert(count(d.epoch),"invalid runtime diagnostic epoch");
+    const events=d.critical??[];
+    assert(Array.isArray(events)&&events.length<=128,"invalid runtime critical events");
+    let lastSequence=0;
+    const relevant=[];
+    for(const e of events){
+      assert(typeof e?.kind==="string"&&e.kind.length<=40&&typeof e.detail==="string"&&e.detail.length<=320&&count(e.elapsedMS),"invalid critical event");
+      if(e.sequence!=null){
+        assert(count(e.sequence)&&e.sequence>lastSequence,"nonmonotonic critical event sequence");lastSequence=e.sequence;
+      }
+      if(e.epoch!=null)assert(count(e.epoch)&&e.epoch<=d.epoch,"invalid critical event epoch");
+      if(e.epoch===d.epoch&&["presentationGap","presentationRecovered"].includes(e.kind))relevant.push({kind:e.kind,sequence:e.sequence??null,elapsedMS:e.elapsedMS,detail:e.detail});
+    }
+    const f=d.firstFault;
+    let fault=null;
+    if(f!=null){
+      assert(f.kind==="phase"&&typeof f.detail==="string"&&f.detail.length<=320&&count(f.elapsedMS),"invalid runtime first fault");
+      if(f.epoch!=null)assert(count(f.epoch)&&f.epoch<=d.epoch,"invalid first fault epoch");
+      const detail=f.detail;
+      // Classify only exact authored diagnostic prefixes. A historical
+      // reported fault is not proof of causality or the current state.
+      const domain=detail.startsWith("failed render starvation kind=noDraw")?"draw-callback":
+        detail.startsWith("failed render starvation kind=noSubmission")?"render-submission":
+        /^failed GPU receipt=\d+ no completion/.test(detail)||detail.startsWith("failed GPU no completion")?"gpu-completion":
+        detail.startsWith("failed SimulationHost no published progress")?"simulation-snapshot":
+        detail.startsWith("failed monitored streaming IO")?"streaming-io":
+        detail.startsWith("failed resume: no qualifying current-epoch GPU proof")?"resume-proof":"unclassified";
+      fault={domain,epoch:f.epoch??null,elapsedMS:f.elapsedMS,detail};
+    }
+    const h=d.presentationHealth;
+    if(h==null)return {epoch:d.epoch,firstFault:fault,presentationHealth:null,displayState:"unknown",physicalDeviceCertified:false};
+    const keys=["epoch","revision","registered","successfulGPU","observed","rejected","evicted","cancelled","episodes","recoveries","completedSincePresentation","pending"];
+    assert(keys.every(k=>count(h[k]))&&h.epoch===d.epoch,"invalid presentation health counters or epoch");
+    assert(h.successfulGPU<=h.registered&&h.observed<=h.registered&&h.evicted<=h.registered&&h.cancelled<=h.registered&&h.recoveries<=h.episodes&&h.completedSincePresentation<=h.successfulGPU&&h.pending<=64&&typeof h.gapActive==="boolean","invalid presentation health bounds");
+    assert(h.gapActive?h.episodes>h.recoveries:h.episodes===h.recoveries,"invalid presentation episode state");
+    assert(h.observed>0?(count(h.lastPresentedFrame)&&h.lastPresentedFrame>0&&finite(h.lastPresentationUptime)):(h.lastPresentedFrame==null&&h.lastPresentationUptime==null),"invalid last presentation receipt");
+    assert(h.successfulGPU>0?finite(h.lastGPUCompletionUptime):h.lastGPUCompletionUptime==null,"invalid last GPU completion time");
+    assert(relevant.filter(e=>e.kind==="presentationGap").length<=h.episodes&&relevant.filter(e=>e.kind==="presentationRecovered").length<=h.recoveries,"presentation events exceed lifetime counters");
+    return {epoch:d.epoch,firstFault:fault,presentationHealth:{registered:h.registered,successfulGPU:h.successfulGPU,observed:h.observed,rejected:h.rejected,evicted:h.evicted,cancelled:h.cancelled,pending:h.pending,episodes:h.episodes,recoveries:h.recoveries,gapActive:h.gapActive,completedSincePresentation:h.completedSincePresentation,callbackCoverage:h.registered?h.observed/h.registered:null,lastPresentedFrame:h.lastPresentedFrame??null,events:relevant},displayState:"unknown",physicalDeviceCertified:false};
+  }
+  const liveness=runtimeHealth(data.diagnostics);
   let prior=null,seconds=0,frames=0,tickSeconds=0,ticks=0,unmeasured=0,paused=0,epochChanges=0;
   const presentationTimeline=[];
   let windowIntervals=0,windowLong=0,windowMissed=0;
@@ -139,7 +184,7 @@ function analyze(data, expectedSha) {
   const cpu=hist(t.cpu),gpu=hist(t.gpu);assert(cpu.count>=cpuCount&&gpu.count>=gpuCount&&gpu.count<=cpu.count,"histogram count mismatch");
   const modePerformance=Object.fromEntries(modes.map(m=>[m,{seconds:modeSeconds[m],frames:modeFrames[m],weightedFPS:modeSeconds[m]>0?modeFrames[m]/modeSeconds[m]:null}]));
   const evidenceCoverage={activeSeconds:seconds,continuousIntervals,slowIntervalsBelow29FPS:slowIntervals,validGPUTimingFraction:cpu.count?gpu.count/cpu.count:null};
-  return {schema:1,acceptance,modePerformance,evidenceCoverage,perf10:perf.samples?perf:null,presentation,presentationTimeline,sourceSha:expectedSha,device:{model:data.device.model,systemVersion:data.device.systemVersion,physicalMemory:data.device.physicalMemory},runtime:data.candidateRuntime?"candidate":"legacy",sampleCount:t.samples.length,recording:t.recording,capacityReached:t.capacityReached,elapsedSeconds:prior?.elapsed??0,continuousSeconds:seconds,unmeasuredSeconds:unmeasured,inactiveEndpointSeconds:paused,epochChanges,completedFrames:frames,weightedFPS:seconds?frames/seconds:null,intervalFPS:{p05:percent(fps,.05),p50:percent(fps,.5),p95:percent(fps,.95)},cpu,gpu,simulation:{sampledSeconds:tickSeconds,ticks,observedTicksPerSecond:tickSeconds?ticks/tickSeconds:null},modeSeconds,observedTravelMeters:distances,memory,thermalSampleCounts:thermal,pressureSampleCounts:pressure,audio,manualReviewRequired:true,physicalDeviceCertified:false,releaseAllowed:false,limitations:["Trace is self-reported; device identity/signing and audio perception need independent verification.","FPS uses valid continuous intervals only; per-mode rates use matching endpoint modes, not exact transition timing. Below-29FPS intervals are diagnostic, not an automatic fail. GPU timing coverage uses valid histogram counts.","Histograms include partial intervals, upper 0.5ms buckets, 250ms overflow. Memory values overlap and must not be summed.","No automatic PASS for travel, fault recovery, full architecture matrix, AirPods or release.","PERF10 battery delta is a signed percentage-point proxy across continuous unplugged endpoints, not joules or watts. Thermal/target duration counts matching endpoints only; transitions and missing data remain unclassified. Presentation slots are estimates, not OS-confirmed dropped frames."]};
+  return {schema:1,runtimeHealth:liveness,acceptance,modePerformance,evidenceCoverage,perf10:perf.samples?perf:null,presentation,presentationTimeline,sourceSha:expectedSha,device:{model:data.device.model,systemVersion:data.device.systemVersion,physicalMemory:data.device.physicalMemory},runtime:data.candidateRuntime?"candidate":"legacy",sampleCount:t.samples.length,recording:t.recording,capacityReached:t.capacityReached,elapsedSeconds:prior?.elapsed??0,continuousSeconds:seconds,unmeasuredSeconds:unmeasured,inactiveEndpointSeconds:paused,epochChanges,completedFrames:frames,weightedFPS:seconds?frames/seconds:null,intervalFPS:{p05:percent(fps,.05),p50:percent(fps,.5),p95:percent(fps,.95)},cpu,gpu,simulation:{sampledSeconds:tickSeconds,ticks,observedTicksPerSecond:tickSeconds?ticks/tickSeconds:null},modeSeconds,observedTravelMeters:distances,memory,thermalSampleCounts:thermal,pressureSampleCounts:pressure,audio,manualReviewRequired:true,physicalDeviceCertified:false,releaseAllowed:false,limitations:["Trace is self-reported; device identity/signing and audio perception need independent verification.","FPS uses valid continuous intervals only; per-mode rates use matching endpoint modes, not exact transition timing. Below-29FPS intervals are diagnostic, not an automatic fail. GPU timing coverage uses valid histogram counts.","Histograms include partial intervals, upper 0.5ms buckets, 250ms overflow. Memory values overlap and must not be summed.","No automatic PASS for travel, fault recovery, full architecture matrix, AirPods or release.","PERF10 battery delta is a signed percentage-point proxy across continuous unplugged endpoints, not joules or watts. Thermal/target duration counts matching endpoints only; transitions and missing data remain unclassified. Presentation slots are estimates, not OS-confirmed dropped frames."]};
 }
 function selfTest(analyze){
   const sha="a".repeat(40),bins=Array(501).fill(0);bins[10]=30;
@@ -176,7 +221,36 @@ function selfTest(analyze){
   for(const mutate of [x=>x.deviceTrace.samples[0].perf10.batteryLevel=2,x=>x.deviceTrace.samples[1].perf10.resource.epoch=99,x=>x.deviceTrace.presentation.longFrames=0,x=>x.deviceTrace.presentation.observed=5,x=>x.deviceTrace.samples[1].perf10.resourceAgeSeconds=3,x=>x.deviceTrace.samples[1].presentation.intervalCount=3,x=>x.deviceTrace.samples[1].perf10.memoryLedger.trackedGPURetiredBytes=151,x=>x.deviceTrace.samples[1].perf10.memoryLedger.allocationTickets=0,x=>x.deviceTrace.samples[1].perf10.tuning.renderScale=1,x=>x.deviceTrace.presentation.byTargetFPS["60"]={bins:presentBins,count:2}]){
     const bad=JSON.parse(JSON.stringify(modern));mutate(bad);let rejected=false;try{analyze(bad,sha)}catch{rejected=true}if(!rejected)throw Error("invalid PERF10 accepted");
   }
-  return "Device QA analyzer self-test PASS: legacy and PERF10, weighted FPS, gaps, tick rate, histograms, resource, battery, presentation coverage and malformed evidence.";
+  const liveness=JSON.parse(JSON.stringify(fixture));
+  liveness.diagnostics={epoch:2,critical:[
+    {kind:"presentationGap",elapsedMS:15000,sequence:30,epoch:1,detail:"old epoch"},
+    {kind:"presentationGap",elapsedMS:35000,sequence:35,epoch:2,detail:"no valid presentation callback"}
+  ],firstFault:{kind:"phase",elapsedMS:20000,sequence:31,epoch:1,detail:"failed GPU receipt=5 no completion for 15 active seconds"},presentationHealth:{
+    epoch:2,revision:610,registered:302,successfulGPU:301,observed:10,rejected:2,evicted:228,cancelled:0,episodes:1,recoveries:0,completedSincePresentation:291,pending:64,gapActive:true,lastPresentedFrame:10,lastPresentationUptime:10,lastGPUCompletionUptime:35
+  }};
+  const h=analyze(liveness,sha).runtimeHealth;
+  if(h.firstFault.domain!=="gpu-completion"||h.presentationHealth.events.length!==1||!h.presentationHealth.gapActive||h.displayState!=="unknown"||h.physicalDeviceCertified!==false||h.presentationHealth.callbackCoverage!==10/302)throw Error("runtime health mismatch");
+  if(analyze(fixture,sha).runtimeHealth!==null)throw Error("legacy diagnostic compatibility");
+  const absent=JSON.parse(JSON.stringify(liveness));delete absent.diagnostics.presentationHealth;
+  if(analyze(absent,sha).runtimeHealth.presentationHealth!==null)throw Error("unavailable presentation health must remain unknown");
+  const restored=JSON.parse(JSON.stringify(liveness));restored.diagnostics.presentationHealth.recoveries=1;restored.diagnostics.presentationHealth.gapActive=false;
+  restored.diagnostics.critical.push({kind:"presentationRecovered",elapsedMS:36000,sequence:36,epoch:2,detail:"callback observed"});
+  if(analyze(restored,sha).runtimeHealth.presentationHealth.gapActive)throw Error("recovery fixture mismatch");
+  for(const mutate of [
+    x=>x.diagnostics.presentationHealth.epoch=3,
+    x=>x.diagnostics.presentationHealth.successfulGPU=303,
+    x=>x.diagnostics.presentationHealth.pending=65,
+    x=>x.diagnostics.presentationHealth.recoveries=1,
+    x=>x.diagnostics.presentationHealth.lastPresentationUptime=null,
+    x=>x.diagnostics.presentationHealth.completedSincePresentation=302,
+    x=>x.diagnostics.critical[1].sequence=29,
+    x=>x.diagnostics.critical[1].epoch=3,
+    x=>x.diagnostics.presentationHealth.episodes=0
+  ]){
+    const bad=JSON.parse(JSON.stringify(liveness));mutate(bad);let rejected=false;
+    try{analyze(bad,sha)}catch{rejected=true}if(!rejected)throw Error("invalid runtime health accepted");
+  }
+  return "Device QA analyzer self-test PASS: legacy and PERF10, weighted FPS, gaps, tick rate, histograms, resource, battery, presentation coverage, runtime liveness and malformed evidence.";
 }
 if(process.argv[2]==='--self-test'){console.log(selfTest(analyze));}else{
  const [file,sha]=process.argv.slice(2);if(!file||!sha)throw Error('Usage: node analyze-v12-device.mjs blackbox.json exact-build-sha');if(statSync(file).size>64*1024*1024)throw Error('input exceeds 64 MiB');console.log(JSON.stringify(analyze(JSON.parse(readFileSync(file,'utf8')),sha),null,2));
