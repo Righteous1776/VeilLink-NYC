@@ -138,6 +138,26 @@ final class V12CheckpointStore {
     func cachedReadback()->V12CheckpointRecord?{
         lock.lock();defer{lock.unlock()};return verified
     }
+
+    /// Automatic restart admission requires the exact latest record to remain
+    /// unchanged on disk. Manual restore keeps the existing predecessor and
+    /// older-slot fallback semantics.
+    func exactRecoveryReadback(session:String,expected:V12CheckpointRecord?=nil)->V12CheckpointRecord?{
+        queue.sync{
+            let disk=loadInternal()
+            lock.lock()
+            let owner=active,readback=verified,idle=!draining && pending==nil && lastError==nil
+            lock.unlock()
+            guard owner==session,idle,let disk,readback==disk,disk.build==build,
+                  disk.session==session,disk.schema==3,
+                  let counterData=try? read("sequence.json",max:1024),
+                  let counter=try? JSONDecoder().decode(Counter.self,from:counterData),
+                  counter.sequence==disk.sequence,
+                  counter.checksum==Self.digest(Data(String(disk.sequence).utf8)) else{return nil}
+            if let expected,expected != disk{return nil}
+            return disk
+        }
+    }
     // Explicit restore/inspection revalidates both slots, including any
     // changes since the last successful write.
     func load()->V12CheckpointRecord?{

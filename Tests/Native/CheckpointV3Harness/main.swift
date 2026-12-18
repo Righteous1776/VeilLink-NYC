@@ -313,3 +313,27 @@ do{
     precondition(saved(pickupOnly,roadState(1,mask:62)).valid)
     print("V15 pickup structural identity, six parked slots and exact saved mask PASS")
 }
+
+
+do{
+    let folder=root.appendingPathComponent("ExactRecovery",isDirectory:true)
+    let exact=V12CheckpointStore(folder:folder,build:build)
+    let owner=UUID().uuidString
+    exact.activate(session:owner)
+    exact.submit(session:owner,epoch:1,frameID:1,state:state)
+    let first=exact.load()!
+    precondition(exact.exactRecoveryReadback(session:owner)==first)
+    exact.submit(session:owner,epoch:1,frameID:2,state:roadState(1))
+    let second=exact.load()!
+    precondition(second.state != first.state)
+    precondition(exact.exactRecoveryReadback(session:owner)==second)
+    precondition(exact.exactRecoveryReadback(session:owner,expected:first)==nil)
+    precondition(exact.exactRecoveryReadback(session:UUID().uuidString)==nil)
+    try Data("corrupt".utf8).write(to:folder.appendingPathComponent("B.json"),options:.atomic)
+    // Manual inspection may fall back to A. Automatic recovery refuses because
+    // the cached exact record and the reserved sequence no longer agree.
+    precondition(exact.load()==first)
+    precondition(exact.exactRecoveryReadback(session:owner)==nil)
+    precondition(exact.cachedReadback()==first)
+    print("V15_EXACT_RECOVERY_DISK PASS same-view state change, owner fence, reserved sequence and safe manual fallback")
+}

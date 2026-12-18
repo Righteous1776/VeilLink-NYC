@@ -86,6 +86,11 @@ jobs:
           PY
           swiftc Apps/NYC-iOS/NativeV8/NYCV8ChunkTypes.swift Apps/NYC-iOS/NativeV8/NYCV8LinePack.swift Tests/Native/LinePackHarness/main.swift -o /tmp/v15-stream-harness
           /tmp/v15-stream-harness "$FIXTURE" --fixture
+      - name: V3 exact recovery disk fixture (no IPA)
+        run: |
+          set -euo pipefail
+          swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV12CheckpointStore.swift Tests/Native/CheckpointV3Harness/main.swift -o /tmp/v15-checkpoint-exact
+          /tmp/v15-checkpoint-exact
       - run: brew install xcodegen
       - name: Prepare optional source-check resource directories (not a package)
         run: mkdir -p Build/NativeWorld Build/V15TransportRuntime

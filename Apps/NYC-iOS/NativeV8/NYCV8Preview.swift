@@ -21,12 +21,27 @@ final class NYCV8PreviewModel: ObservableObject {
         guard !retiring else{return}
         guard Self.candidateEnabled else{perform(resume);return}
         guard let retireSession else{status="FAIL: runtime owner unavailable; relaunch app";return}
+        // Capture the exact record before the old owner begins draining. A
+        // post-drain disk lookup is allowed only to revalidate this record.
+        let expected = automatic ? recoveryRecord(epoch:journal.scope()) : nil
+        if automatic && expected == nil{
+            status="FAIL: automatic recovery has no verified same-epoch checkpoint"
+            journal.record("scope","automatic recovery refused before retirement: missing exact checkpoint")
+            persist()
+            return
+        }
         retiring=true;status="Retiring previous runtime…"
         retireSession{[weak self] drained in
             guard let self else{return}
             if drained {
-                if automatic && (UIApplication.shared.applicationState != .active || UInt64(os_proc_available_memory())<768*1024*1024 || !self.hasRecoveryCheckpoint(verifyDisk:true)) {
-                    self.status="FAIL: automatic recovery refused after retirement; reopen app";self.journal.record("scope","recovery admission refused after drain");self.persist();return
+                let memoryOK=UInt64(os_proc_available_memory()) >= 768*1024*1024
+                let activeOK=UIApplication.shared.applicationState == .active
+                let diskOK=automatic ? (expected.flatMap{Self.v3.exactRecoveryReadback(session:self.journal.session,expected:$0)} != nil) : true
+                if automatic && (!activeOK || !memoryOK || !diskOK) {
+                    self.status="FAIL: automatic recovery refused after retirement; exact checkpoint changed"
+                    self.journal.record("scope","recovery admission refused after drain active=(activeOK) memory=(memoryOK) exact=(diskOK)")
+                    self.persist()
+                    return
                 }
                 perform(resume)
             }
@@ -121,7 +136,16 @@ final class NYCV8PreviewModel: ObservableObject {
     private static let journalKey="NYC.V8.journal.v1"
     private static let ownerKey="NYC.V8.journal.owner"
     private func recoveryRecord(epoch:UInt64?=nil,verifyDisk:Bool=false)->V12CheckpointRecord?{
-        guard Self.candidateEnabled,let r=verifyDisk ? Self.v3.load():Self.v3.cachedReadback(),r.session==journal.session,epoch.map({r.epoch==$0}) ?? true,r.state.valid,r.state.actors != nil,r.state.motion != nil else{return nil}
+        let record:V12CheckpointRecord?
+        if verifyDisk{
+            record=Self.v3.exactRecoveryReadback(session:journal.session)
+        }else{
+            record=Self.v3.cachedReadback()
+        }
+        guard Self.candidateEnabled,let r=record,r.session==journal.session,
+              r.build==(Bundle.main.object(forInfoDictionaryKey:"NYCBuildCommit") as? String ?? ""),
+              epoch.map({r.epoch==$0}) ?? true,r.state.valid,
+              r.state.actors != nil,r.state.motion != nil else{return nil}
         return r
     }
     func hasRecoveryCheckpoint(epoch:UInt64?=nil,verifyDisk:Bool=false)->Bool{
@@ -215,6 +239,31 @@ final class NYCV8PreviewModel: ObservableObject {
             Logger(subsystem:"com.zeostudio.VeilLinkNYC",category:"V8Native").error("V8_RUNTIME_FAILURE session=\(self.journal.session,privacy:.public) reason=\(message,privacy:.public)")
             persist()
         }
+    }
+
+    /// Poll terminal liveness fences from the foreground health loop. The
+    /// journal owns actual receipt, pulse and I/O timestamps.
+    func checkRuntimeStalls(active:Bool){
+        guard active,!retiring else{return}
+        let now=ProcessInfo.processInfo.systemUptime
+        let reason:String?
+        if journal.checkGPUStall(now:now){
+            reason="GPU completion stalled"
+        }else if journal.checkSimulationStall(now:now){
+            reason="simulation owner stopped publishing"
+        }else if journal.checkIOStall(now:now){
+            reason="monitored streaming I/O stalled"
+        }else if journal.checkResumeProofStall(now:now){
+            reason="resume render proof stalled"
+        }else if let starvation=journal.checkRenderStarvation(now:now){
+            reason="render starvation \(starvation.rawValue)"
+        }else{
+            reason=nil
+        }
+        guard let reason else{return}
+        status="FAIL: "+reason
+        Logger(subsystem:"com.zeostudio.VeilLinkNYC",category:"V8Native").error("V8_RUNTIME_FAILURE session=\(journal.session,privacy:.public) reason=\(reason,privacy:.public)")
+        persist()
     }
     // Only the explicit recording session enables battery monitoring.
     private var previousBatteryMonitoring:Bool?
@@ -2040,6 +2089,7 @@ private struct NYCV8SessionScreen: View {
             retail.refresh(eligible:retailEligible)
             if !paused{model.expireModeRequest(now:ProcessInfo.processInfo.systemUptime)}
             model.checkStartup(active:!paused)
+            model.checkRuntimeStalls(active:!paused)
             model.sampleDeviceRecording(active:!paused)
             model.sampleQAEvidence()
             model.expirePendingPhoto(now:ProcessInfo.processInfo.systemUptime)
