@@ -1224,3 +1224,96 @@ do{
     precondition(authority.snapshot().allocationTickets==0)
 }
 print("V15 deferred unpublished startup asset cancellation and publication PASS")
+
+
+// Active rendering starvation must not depend on a pending GPU lease.
+// Use explicit monotonic clocks; these are deterministic watchdog fixtures,
+// not physical device or frame-rate measurements.
+do{
+    func started(_ time:Double)->(V8RuntimeJournal,UInt64){
+        let j=V8RuntimeJournal()
+        j.transition(.streaming)
+        let epoch=j.scope()
+        let receipt=j.beginGPUFrame(epoch:epoch,now:time)!
+        precondition(j.finishGPUFrame(receipt,now:time,completedSuccessfully:true))
+        precondition(j.completed(massing:500,triangles:500,issue:nil,scope:epoch))
+        return (j,epoch)
+    }
+    let (noDraw,e)=started(1)
+    precondition(!noDraw.checkGPUStall(now:16))
+    precondition(noDraw.checkRenderStarvation(now:15.999)==nil)
+    precondition(noDraw.checkRenderStarvation(now:16) == .noDraw)
+    precondition(noDraw.currentPhase() == .failed)
+    precondition(noDraw.diagnosticSnapshot().firstFault?.detail.contains("noDraw")==true)
+    precondition(noDraw.beginGPUFrame(epoch:e,now:17)==nil)
+    precondition(noDraw.checkRenderStarvation(now:50)==nil)
+
+    let (noSubmit,epoch)=started(10)
+    // Admission reservations that are rejected before commit do not
+    // extend the progress clock, even with continuous draw callbacks.
+    for t in 11...24{
+        noSubmit.noteDrawEntry(epoch:epoch,now:Double(t))
+        noSubmit.noteRenderBlocked("drawable unavailable",epoch:epoch,now:Double(t))
+        let rejected=noSubmit.beginGPUFrame(epoch:epoch,now:Double(t))!
+        precondition(noSubmit.finishGPUFrame(rejected,now:Double(t)))
+        precondition(noSubmit.checkRenderStarvation(now:Double(t))==nil)
+    }
+    precondition(noSubmit.checkRenderStarvation(now:25) == .noSubmission)
+    let detail=noSubmit.diagnosticSnapshot().firstFault?.detail ?? ""
+    precondition(detail.contains("drawable unavailable") && detail.contains("noSubmission"))
+
+    let (recovering,current)=started(1)
+    recovering.noteDrawEntry(epoch:current,now:14)
+    recovering.noteRenderBlocked("temporary allocation denial",epoch:current,now:14)
+    let real=recovering.beginGPUFrame(epoch:current,now:15)!
+    precondition(recovering.finishGPUFrame(real,now:15,completedSuccessfully:true))
+    // Duplicate and stale callbacks cannot extend the new completion floor.
+    precondition(!recovering.finishGPUFrame(real,now:27,completedSuccessfully:true))
+    precondition(recovering.checkRenderStarvation(now:29.99)==nil)
+    precondition(recovering.checkRenderStarvation(now:30) == .noDraw)
+    precondition(recovering.diagnosticSnapshot().firstFault?.detail.contains("lastBlock=none")==true)
+
+    let (paused,old)=started(1)
+    let delayed=paused.beginGPUFrame(epoch:old,now:2)!
+    paused.setSurfacePaused(true,now:3)
+    precondition(paused.checkRenderStarvation(now:1000)==nil)
+    paused.setSurfacePaused(false,now:1001)
+    let fresh=paused.scope()
+    precondition(paused.checkRenderStarvation(now:1001)==nil)
+    precondition(!paused.finishGPUFrame(delayed,now:1005,completedSuccessfully:true))
+    paused.noteDrawEntry(epoch:old,now:1015)
+    paused.noteRenderBlocked("stale reason",epoch:old,now:1015)
+    precondition(paused.checkRenderStarvation(now:1015.99)==nil)
+    precondition(paused.checkRenderStarvation(now:1016) == .noDraw)
+    precondition(fresh != old && paused.diagnosticSnapshot().firstFault?.detail.contains("stale reason")==false)
+
+    let (pending,active)=started(1)
+    let held=pending.beginGPUFrame(epoch:active,now:2)!
+    pending.noteDrawEntry(epoch:active,now:20)
+    precondition(pending.checkRenderStarvation(now:20)==nil)
+    precondition(pending.checkGPUStall(now:20))
+    precondition(pending.diagnosticSnapshot().gpuOutstanding==1)
+    precondition(!pending.finishGPUFrame(held,now:21,completedSuccessfully:true))
+    precondition(pending.diagnosticSnapshot().gpuOutstanding==0)
+
+    let cold=V8RuntimeJournal()
+    cold.transition(.streaming)
+    precondition(cold.checkRenderStarvation(now:10000)==nil)
+    let (retired,_)=started(1)
+    _=retired.beginRetirement()
+    precondition(retired.checkRenderStarvation(now:10000)==nil)
+
+    // A valid completed candidate GPU command may be unqualified scene
+    // evidence without implying a GPU stall. The two clocks are independent.
+    let (candidate,candidateEpoch)=started(1)
+    let candidateReceipt=candidate.beginGPUFrame(epoch:candidateEpoch,now:14)!
+    let evidence=V8RuntimeJournal.SceneEvidence(build:String(repeating:"a",count:40),session:candidate.session,
+        epoch:candidateEpoch,tick:4,width:844,height:390,x:0,z:0,altitude:0,flying:false,
+        resourcesReady:false,terrainReady:false,expectedMassing:500,encodedMassing:0,
+        expectedStatic:600,encodedStatic:0,expectedTerrain:0,encodedTerrain:0,boroughVisible:0)
+    let result=candidate.completeScene(candidateReceipt,evidence:evidence,issue:nil,now:14)
+    precondition(result.accepted && !result.qualified)
+    precondition(candidate.checkRenderStarvation(now:28.99)==nil)
+    precondition(candidate.checkRenderStarvation(now:29) == .noDraw)
+}
+print("V15_RENDER_STARVATION PASS draw starvation, cancellation, completion, lifecycle, outstanding ownership and candidate proof separation")
