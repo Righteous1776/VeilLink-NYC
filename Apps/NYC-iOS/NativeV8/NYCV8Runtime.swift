@@ -263,6 +263,7 @@ final class V8RuntimeJournal {
         let lastSceneReceipt:UInt64?
         var frameEvidence:FrameEvidenceRecord?=nil
         var startupPresentation:StartupPresentationRecord?=nil
+        var presentationHealth:V15PresentationHealth.Snapshot?=nil
     }
     /// Encoded geometry from this command, never a CPU-only readiness claim.
     /// Counts certify geometry submission/completion, not pixel visibility.
@@ -394,6 +395,43 @@ final class V8RuntimeJournal {
               pair.presentedAt==nil else{return false}
         pair.presentedAt=time;startupPresentationPending[receipt.id]=pair
         return matchStartupPresentationLocked(receipt)
+    }
+    // The regular presentation health channel is independent of the
+    // one-time startup proof and optional QA recording. Physical device
+    // callers register the exact drawable receipt before command commit.
+    private var presentationHealth:V15PresentationHealth?
+    @discardableResult func registerPresentationHealth(_ receipt:GPUReceipt,
+        now:Double=ProcessInfo.processInfo.systemUptime)->Bool{
+        lock.lock();defer{lock.unlock()}
+        guard outstanding[receipt.id]==receipt,receipt.epoch==epoch,retirementEpoch==nil,
+              pendingFreezeEpoch==nil,!surfacePaused,phase != .failed,phase != .suspended,
+              now.isFinite,now>=0 else{return false}
+        if presentationHealth?.epoch != epoch{presentationHealth = .init(epoch:epoch)}
+        return presentationHealth?.register(frame:receipt.id,now:now)==true
+    }
+    @discardableResult func observePresentationHealth(_ receipt:GPUReceipt,time:Double,
+        now:Double=ProcessInfo.processInfo.systemUptime)->(accepted:Bool,recovered:Bool){
+        lock.lock();defer{lock.unlock()}
+        guard receipt.epoch==epoch,presentationHealth?.epoch==epoch,retirementEpoch==nil,
+              pendingFreezeEpoch==nil,!surfacePaused,phase != .failed,phase != .suspended else{return (false,false)}
+        let result=presentationHealth!.observe(frame:receipt.id,time:time,now:now)
+        if result.recovered{append("presentationRecovered","actual callback resumed receipt=\(receipt.id)")}
+        return result
+    }
+    // Missing callbacks are not proof of a lost display or GPU hang.
+    // Archive the observation only; never fail the world, release a GPU
+    // lease, certify a presented frame or trigger automatic restart here.
+    @discardableResult func checkPresentationGap(now:Double)->Bool{
+        lock.lock();defer{lock.unlock()}
+        guard activeRenderWatchLocked(),firstFrameMS != nil,presentationHealth?.epoch==epoch,
+              presentationHealth?.check(now:now)==true else{return false}
+        let sample=presentationHealth!.snapshot
+        append("presentationGap","no valid presentation callback for >=15 active seconds; successful registered GPU commands since last observation=\(sample.completedSincePresentation); display state unknown")
+        return true
+    }
+    private func notePresentationCompletionLocked(_ receipt:GPUReceipt,success:Bool,now:Double){
+        guard presentationHealth?.epoch==receipt.epoch else{return}
+        presentationHealth?.complete(frame:receipt.id,success:success,now:now)
     }
     private var nextGPU:UInt64=0
     private var outstanding:[UInt64:GPUReceipt]=[:]
@@ -553,7 +591,7 @@ final class V8RuntimeJournal {
     func diagnosticSnapshot()->Diagnostics {
         lock.lock();defer{lock.unlock()}
         return .init(schema:3,session:session,epoch:epoch,normal:normal,critical:critical,firstFault:firstFault,
-                     droppedNormal:droppedNormal,droppedCritical:droppedCritical,staleCallbacks:staleCallbacks,gpuOutstanding:outstanding.count,resources:resources.snapshot(),simulationHeartbeat:simulationHeartbeat,simulationFreezeEpoch:simulationFreezeEpoch,renderProofEpoch:renderProofEpoch,pendingFreezeEpoch:pendingFreezeEpoch,retirement:retirementStatusLocked(),lastSceneEvidence:lastSceneEvidence,lastSceneReceipt:lastSceneReceipt,startupPresentation:startupPresentation)
+                     droppedNormal:droppedNormal,droppedCritical:droppedCritical,staleCallbacks:staleCallbacks,gpuOutstanding:outstanding.count,resources:resources.snapshot(),simulationHeartbeat:simulationHeartbeat,simulationFreezeEpoch:simulationFreezeEpoch,renderProofEpoch:renderProofEpoch,pendingFreezeEpoch:pendingFreezeEpoch,retirement:retirementStatusLocked(),lastSceneEvidence:lastSceneEvidence,lastSceneReceipt:lastSceneReceipt,startupPresentation:startupPresentation,presentationHealth:presentationHealth?.epoch==epoch ? presentationHealth?.snapshot:nil)
     }
     func scope()->UInt64 {lock.lock();defer{lock.unlock()};return epoch}
     func accepts(_ value:UInt64)->Bool {
@@ -594,7 +632,10 @@ final class V8RuntimeJournal {
         startupPresentationPending.removeValue(forKey:receipt.id)
         let current=receipt.epoch==epoch && retirementEpoch==nil && pendingFreezeEpoch==nil && !surfacePaused && phase != .suspended && phase != .failed
         if !current {staleCallbacks &+= 1}
-        else if completedSuccessfully{noteRenderCompletionLocked(now:now)}
+        else {
+            notePresentationCompletionLocked(receipt,success:completedSuccessfully,now:now)
+            if completedSuccessfully{noteRenderCompletionLocked(now:now)}
+        }
         return current
     }
     /// Candidate successful GPU completion: consume the exact receipt and
@@ -610,6 +651,7 @@ final class V8RuntimeJournal {
             staleCallbacks &+= 1;return (false,false,false,false)
         }
         noteRenderCompletionLocked(now:now)
+        notePresentationCompletionLocked(receipt,success:true,now:now)
         frames+=1
         guard evidence.epoch==receipt.epoch,evidence.session==session,issue==nil,let scene=evidence.classification else{
             startupPresentationPending.removeValue(forKey:receipt.id)
@@ -666,7 +708,7 @@ final class V8RuntimeJournal {
         events.append(row)
         let fault=kind=="phase" && detail.hasPrefix("failed")
         if fault && firstFault==nil{firstFault=row}
-        if fault || ["phase","scope","restore","launch","startupPresented","gpuSelfTest","screenSelfTest","hdrSelfTest","shadowSelfTest"].contains(kind){
+        if fault || ["phase","scope","restore","launch","startupPresented","presentationGap","presentationRecovered","gpuSelfTest","screenSelfTest","hdrSelfTest","shadowSelfTest"].contains(kind){
             if critical.count==128{critical.removeFirst();droppedCritical &+= 1}
             critical.append(row)
         }else{
@@ -706,6 +748,40 @@ final class V8RuntimeJournal {
         if phase == .firstFrame {phase = .running;append("phase","running")}
         return false
     }
+    // Legacy draw-driven world uses its original geometry qualification,
+    // but consumes the exact GPU receipt and pairs an actual drawable
+    // observation atomically, as the candidate renderer already does.
+    // Diagnostic terrain captures are not ordinary startup display proof.
+    func completeLegacyScene(_ receipt:GPUReceipt,massing:Int,triangles:Int,issue:String?,
+        resourcesReady:Bool,diagnosticTerrain:Int?=nil,now:Double=ProcessInfo.processInfo.systemUptime)->(accepted:Bool,first:Bool){
+        lock.lock();defer{lock.unlock()}
+        guard outstanding[receipt.id]==receipt else{return (false,false)}
+        outstanding.removeValue(forKey:receipt.id);outstandingSince.removeValue(forKey:receipt.id)
+        guard receipt.epoch==epoch,retirementEpoch==nil,pendingFreezeEpoch==nil,
+              !surfacePaused,phase != .suspended,phase != .failed else{
+            startupPresentationPending.removeValue(forKey:receipt.id);staleCallbacks &+= 1
+            return (false,false)
+        }
+        noteRenderCompletionLocked(now:now)
+        notePresentationCompletionLocked(receipt,success:true,now:now)
+        frames+=1
+        let qualifying=diagnosticTerrain.map{$0>1806} ?? (resourcesReady && massing>100 && triangles>100)
+        guard issue==nil,qualifying else{
+            startupPresentationPending.removeValue(forKey:receipt.id);return (true,false)
+        }
+        if diagnosticTerrain==nil,var pair=startupPresentationPending[receipt.id],pair.receipt==receipt{
+            pair.scene="urban";startupPresentationPending[receipt.id]=pair
+            _=matchStartupPresentationLocked(receipt)
+        }else{startupPresentationPending.removeValue(forKey:receipt.id)}
+        if renderProofEpoch != epoch{renderProofEpoch=epoch;append("scope","qualifying GPU frame epoch \(epoch)")}
+        if firstFrameMS==nil{
+            firstFrameMS=elapsed();phase = .firstFrame
+            append("firstFrame",diagnosticTerrain.map{"diagnostic terrain=\($0)"} ?? "massing=\(massing) static=\(triangles)")
+            return (true,true)
+        }
+        if phase == .firstFrame{phase = .running;append("phase","running")}
+        return (true,false)
+    }
     // Atomic with GPU completion; a deadline racing a valid first frame
     // cannot turn that successfully started session into a failure.
     @discardableResult func expireStartup()->Bool {
@@ -719,6 +795,115 @@ final class V8RuntimeJournal {
     func snapshot()->Snapshot {
         lock.lock();defer{lock.unlock()}
         return Snapshot(schema:1,session:session,phase:phase,firstFrameMS:firstFrameMS,frames:frames,dropped:dropped,events:events)
+    }
+}
+
+/// Bounded exact-receipt health channel. No Metal dependency so callback
+/// ordering, capacity, missing observations and monotonic clocks can be
+/// exercised by the portable runtime harness. Caller owns serialization.
+struct V15PresentationHealth {
+    static let capacity=64
+    static let gapSeconds=15.0
+    static let recentGPUSeconds=2.0
+    static let minimumCompletions:UInt64=30
+    struct Snapshot:Codable,Equatable{
+        let epoch,revision,registered,successfulGPU,observed,rejected,evicted,cancelled:UInt64
+        let episodes,recoveries,completedSincePresentation:UInt64
+        let pending:Int
+        let gapActive:Bool
+        let lastPresentedFrame:UInt64?
+        let lastPresentationUptime,lastGPUCompletionUptime:Double?
+        var valid:Bool{
+            successfulGPU<=registered && observed<=registered && evicted<=registered &&
+            cancelled<=registered && recoveries<=episodes &&
+            completedSincePresentation<=successfulGPU &&
+            pending>=0 && pending<=V15PresentationHealth.capacity &&
+            (gapActive ? episodes>recoveries:episodes==recoveries) &&
+            (lastPresentedFrame != nil)==(observed>0) &&
+            (lastPresentationUptime != nil)==(observed>0) &&
+            (lastGPUCompletionUptime != nil)==(successfulGPU>0) &&
+            [lastPresentationUptime,lastGPUCompletionUptime].compactMap{$0}.allSatisfy{$0.isFinite && $0>=0}
+        }
+        func dominates(_ old:Self)->Bool{
+            epoch==old.epoch && revision>=old.revision && registered>=old.registered &&
+            successfulGPU>=old.successfulGPU && observed>=old.observed && rejected>=old.rejected &&
+            evicted>=old.evicted && cancelled>=old.cancelled && episodes>=old.episodes && recoveries>=old.recoveries
+        }
+    }
+    private struct Registration{
+        let at:Double
+        var completed=false
+        var presented=false
+    }
+    let epoch:UInt64
+    private var pending:[UInt64:Registration]=[:]
+    private var highFrame:UInt64=0
+    private var revision:UInt64=0
+    private var registered:UInt64=0,successfulGPU:UInt64=0,observed:UInt64=0
+    private var rejected:UInt64=0,evicted:UInt64=0,cancelled:UInt64=0
+    private var episodes:UInt64=0,recoveries:UInt64=0,completedSincePresentation:UInt64=0
+    private var activeSince:Double?
+    private var lastPresentedFrame:UInt64?
+    private var lastPresentationUptime:Double?
+    private var lastGPUCompletionUptime:Double?
+    private var gapActive=false
+    init(epoch:UInt64){self.epoch=epoch}
+    private mutating func changed(){revision &+= 1}
+    var snapshot:Snapshot{
+        .init(epoch:epoch,revision:revision,registered:registered,successfulGPU:successfulGPU,
+            observed:observed,rejected:rejected,evicted:evicted,cancelled:cancelled,
+            episodes:episodes,recoveries:recoveries,completedSincePresentation:completedSincePresentation,
+            pending:pending.count,gapActive:gapActive,lastPresentedFrame:lastPresentedFrame,
+            lastPresentationUptime:lastPresentationUptime,lastGPUCompletionUptime:lastGPUCompletionUptime)
+    }
+    @discardableResult mutating func register(frame:UInt64,now:Double)->Bool{
+        guard frame>highFrame,now.isFinite,now>=0 else{return false}
+        if pending.count>=Self.capacity,let oldest=pending.keys.min(){
+            pending.removeValue(forKey:oldest);evicted &+= 1
+        }
+        highFrame=frame;pending[frame] = .init(at:now);registered &+= 1;changed()
+        return true
+    }
+    // GPU completion only affects the GPU-side count. Cancellations and
+    // failures remove ownership; they cannot count as actual presentation.
+    mutating func complete(frame:UInt64,success:Bool,now:Double){
+        guard var row=pending[frame],!row.completed,now.isFinite,now>=row.at else{return}
+        guard success else{
+            pending.removeValue(forKey:frame);cancelled &+= 1;changed();return
+        }
+        row.completed=true;successfulGPU &+= 1
+        lastGPUCompletionUptime=max(lastGPUCompletionUptime ?? now,now)
+        if frame>(lastPresentedFrame ?? 0){completedSincePresentation &+= 1}
+        if row.presented{pending.removeValue(forKey:frame)}else{pending[frame]=row}
+        changed()
+    }
+    @discardableResult mutating func observe(frame:UInt64,time:Double,now:Double)->(accepted:Bool,recovered:Bool){
+        guard var row=pending[frame],!row.presented,
+              time.isFinite,now.isFinite,time>0,now>=row.at,
+              time>=row.at-0.05,time<=now+0.05,
+              frame>(lastPresentedFrame ?? 0),
+              time>(lastPresentationUptime ?? 0) else{
+            rejected &+= 1;changed()
+            return (false,false)
+        }
+        row.presented=true;observed &+= 1
+        lastPresentedFrame=frame;lastPresentationUptime=time
+        completedSincePresentation=0
+        if row.completed{pending.removeValue(forKey:frame)}else{pending[frame]=row}
+        // A delayed old display timestamp is not a fresh recovery.
+        let recovered=gapActive && now-time<=Self.recentGPUSeconds
+        if recovered{gapActive=false;recoveries &+= 1}
+        changed()
+        return (true,recovered)
+    }
+    @discardableResult mutating func check(now:Double)->Bool{
+        guard now.isFinite,now>=0,registered>0 else{return false}
+        if activeSince==nil{activeSince=now}
+        guard !gapActive,completedSincePresentation>=Self.minimumCompletions,
+              let activeSince,let gpu=lastGPUCompletionUptime,now>=gpu,
+              now-gpu<=Self.recentGPUSeconds,
+              now-max(activeSince,lastPresentationUptime ?? activeSince)>=Self.gapSeconds else{return false}
+        gapActive=true;episodes &+= 1;changed();return true
     }
 }
 
@@ -884,13 +1069,19 @@ enum V15DiagnosticSegments {
         }else{
             selected.frameEvidence=prior
         }
+        let priorHealth=old.presentationHealth.flatMap{$0.epoch==old.epoch && $0.valid ? $0:nil}
+        let incomingHealth=next.presentationHealth.flatMap{$0.epoch==next.epoch && $0.valid ? $0:nil}
+        if let incomingHealth,priorHealth.map({incomingHealth.dominates($0)}) ?? true{
+            selected.presentationHealth=incomingHealth
+        }else{selected.presentationHealth=priorHealth}
         return selected
     }
     /// Coalesce only within an epoch; retain the latest four epochs per
     /// session. Bounded backlog independent of disk speed.
     static func enqueue(_ snapshot:Snapshot,into pending:inout [Snapshot]){
         guard UUID(uuidString:snapshot.session) != nil,
-              snapshot.frameEvidence.map({$0.epoch==snapshot.epoch}) ?? true else{return}
+              snapshot.frameEvidence.map({$0.epoch==snapshot.epoch}) ?? true,
+              snapshot.presentationHealth.map({$0.epoch==snapshot.epoch && $0.valid}) ?? true else{return}
         if let index=pending.firstIndex(where:{identity($0)==identity(snapshot)}){
             pending[index]=merge(snapshot,with:pending[index])
         }else{pending.append(snapshot)}
@@ -917,7 +1108,8 @@ enum V15DiagnosticSegments {
         let data=try Data(contentsOf:url)
         guard data.count<=byteLimit else{throw CocoaError(.fileReadCorruptFile)}
         let snapshot=try JSONDecoder().decode(Snapshot.self,from:data)
-        guard snapshot.frameEvidence.map({$0.epoch==snapshot.epoch}) ?? true else{throw CocoaError(.fileReadCorruptFile)}
+        guard snapshot.frameEvidence.map({$0.epoch==snapshot.epoch}) ?? true,
+              snapshot.presentationHealth.map({$0.epoch==snapshot.epoch && $0.valid}) ?? true else{throw CocoaError(.fileReadCorruptFile)}
         return snapshot
     }
     private static func parseSegment(_ url:URL)->Identity?{
@@ -933,7 +1125,8 @@ enum V15DiagnosticSegments {
         try fm.createDirectory(at:folder,withIntermediateDirectories:true)
         let latest=folder.appendingPathComponent(snapshot.session+".json")
         let segment=folder.appendingPathComponent(snapshot.session+"."+String(snapshot.epoch)+".segment.json")
-        guard snapshot.frameEvidence.map({$0.epoch==snapshot.epoch}) ?? true else{throw CocoaError(.fileReadCorruptFile)}
+        guard snapshot.frameEvidence.map({$0.epoch==snapshot.epoch}) ?? true,
+              snapshot.presentationHealth.map({$0.epoch==snapshot.epoch && $0.valid}) ?? true else{throw CocoaError(.fileReadCorruptFile)}
         func store(_ value:Snapshot,to url:URL)throws{
             let data=try JSONEncoder().encode(value)
             guard data.count<=byteLimit else{throw CocoaError(.fileWriteOutOfSpace)}
