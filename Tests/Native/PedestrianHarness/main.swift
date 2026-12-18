@@ -719,3 +719,65 @@ do {
     }
     print("V15_PEDESTRIAN_RESERVATION_RUNTIME PASS simultaneous convergence, deterministic priority and checkpoint replay")
 }
+
+do {
+    let sidewalk:[[Double]]=[[-10,0,10,0,1,1],[10,0,-10,0,1,0]]
+    let headOn=V12PedestrianCheckpoint(people:[
+        .init(id:1,route:0,s:9.65,speed:0,distance:0,visits:0,deferred:0),
+        .init(id:2,route:1,s:9.65,speed:0,distance:0,visits:0,deferred:0)
+    ],nextID:3,tick:0)
+    let walk=try V12PedestrianSimulation(rows:sidewalk)
+    check(walk.restore(headOn),"head-on exact sidewalk fixture")
+    let initial=walk.poses
+    walk.advance(x:0,z:4,dt:0.1,target:0)
+    check(walk.headOnYields==1,"higher ID yields on exact authored reverse")
+    let redirected=walk.capture()
+    check(redirected.people.count==2 && redirected.people.allSatisfy{$0.route==0},"one shared forward direction")
+    check(redirected.people.first?.id==1 && redirected.people.last?.id==2,"identity and order preserved")
+    check(walk.poses[1].x>initial[1].x && walk.poses[1].distance>0,"retreat is real motion")
+    check(walk.poses[1].x-initial[1].x<=0.15,"bounded single tick retreat")
+    let replay=try V12PedestrianSimulation(rows:sidewalk)
+    check(replay.restore(redirected),"redirected route checkpoint is valid")
+    for _ in 0..<35{
+        walk.advance(x:0,z:4,dt:0.1,target:0)
+        replay.advance(x:0,z:4,dt:0.1,target:0)
+        check(walk.capture()==replay.capture(),"deterministic recovery and checkpoint replay")
+        check(walk.poses.count==2 && walk.poses[1].x-walk.poses[0].x>=0.65-1e-8,"safe separation")
+    }
+    check(walk.poses.allSatisfy{$0.distance>2},"both actors actually resume walking")
+    check(walk.headOnYields==1 && walk.crossingEntries==0 && walk.retired==0 && walk.spawned==0,"no repeated reversal or replacement")
+
+    let playerBlocked=try V12PedestrianSimulation(rows:sidewalk)
+    check(playerBlocked.restore(headOn),"player blocked retreat fixture")
+    playerBlocked.advance(x:1.2,z:0,dt:0.1,target:0,playerRadius:0.35)
+    check(playerBlocked.headOnYields==0 && playerBlocked.capture().people.last?.route==1,"no retreat into player")
+    let parkedBlocked=try V12PedestrianSimulation(rows:sidewalk)
+    check(parkedBlocked.restore(headOn),"parked blocked retreat fixture")
+    parkedBlocked.advance(x:0,z:4,dt:0.1,target:0,parkedObstacles:[.init(x:1,z:0,radius:0.3)])
+    check(parkedBlocked.headOnYields==0 && parkedBlocked.capture().people.last?.route==1,"no retreat into parked obstacle")
+
+    let street:[[Double]]=[[-10,0,10,0,2,1],[10,0,-10,0,2,0]]
+    let crossing=try V12PedestrianSimulation(rows:street)
+    check(crossing.restore(headOn),"active crossing fixture")
+    var newLeases=0
+    crossing.advance(x:0,z:4,dt:0.1,target:0,reserveCrossing:{_ in newLeases+=1;return true})
+    check(crossing.headOnYields==0 && crossing.crossingCount==2 && newLeases==0,"crossing ownership cannot be reversed")
+
+    // Previously overlapping legacy actors must separate gradually rather
+    // than permanently being denied every sub-separation step.
+    let overlap=V12PedestrianCheckpoint(people:[
+        .init(id:1,route:0,s:10,speed:0,distance:0,visits:0,deferred:0),
+        .init(id:2,route:0,s:10.3,speed:0,distance:0,visits:0,deferred:0)
+    ],nextID:3,tick:0)
+    let repair=try V12PedestrianSimulation(rows:sidewalk)
+    check(repair.restore(overlap),"legacy overlap fixture")
+    var gap=repair.poses[1].x-repair.poses[0].x
+    for _ in 0..<8{
+        repair.advance(x:0,z:4,dt:0.1,target:0)
+        let next=repair.poses[1].x-repair.poses[0].x
+        check(next>=min(gap,0.65)-1e-8,"legacy spacing never worsens below minimum")
+        gap=next
+    }
+    check(gap>=0.65-1e-8 && repair.headOnYields==0,"same-direction overlap resolves without turnaround")
+    print("V15_PEDESTRIAN_HEAD_ON PASS exact reverse, bounded retreat, replay, obstruction, crossing exclusion and overlap recovery")
+}
