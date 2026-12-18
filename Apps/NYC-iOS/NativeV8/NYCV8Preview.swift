@@ -3606,8 +3606,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     }
     private func report(_ message: String,scope:UInt64?=nil) {
         DispatchQueue.main.async { [weak model] in
-            guard let model,scope.map({model.journal.accepts($0)}) ?? true else{return}
-            if model.journal.snapshot().phase == .failed && !message.hasPrefix("FAIL:"){return}
+            guard let model,scope.map({model.journal.acceptsReport(epoch:$0,terminal:message.hasPrefix("FAIL:"))}) ?? true else{return}
+            if model.journal.currentPhase() == .failed && !message.hasPrefix("FAIL:"){return}
             model.status=message
         }
     }
