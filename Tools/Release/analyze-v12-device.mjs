@@ -230,6 +230,18 @@ function selfTest(analyze){
   }};
   const h=analyze(liveness,sha).runtimeHealth;
   if(h.firstFault.domain!=="gpu-completion"||h.presentationHealth.events.length!==1||!h.presentationHealth.gapActive||h.displayState!=="unknown"||h.physicalDeviceCertified!==false||h.presentationHealth.callbackCoverage!==10/302)throw Error("runtime health mismatch");
+  const faultDomains=[
+    ["failed render starvation kind=noDraw no successful GPU command for 15 active seconds","draw-callback"],
+    ["failed render starvation kind=noSubmission no successful GPU command for 15 active seconds","render-submission"],
+    ["failed SimulationHost no published progress for 15 active seconds","simulation-snapshot"],
+    ["failed monitored streaming IO no completion within 45 active seconds","streaming-io"],
+    ["failed resume: no qualifying current-epoch GPU proof within 30 active seconds","resume-proof"]
+  ];
+  for(const [detail,domain] of faultDomains){
+    const probe=JSON.parse(JSON.stringify(fixture));
+    probe.diagnostics={epoch:1,critical:[],firstFault:{kind:"phase",elapsedMS:1000,sequence:1,epoch:1,detail}};
+    if(analyze(probe,sha).runtimeHealth.firstFault.domain!==domain)throw Error("fault domain classification mismatch");
+  }
   if(analyze(fixture,sha).runtimeHealth!==null)throw Error("legacy diagnostic compatibility");
   const absent=JSON.parse(JSON.stringify(liveness));delete absent.diagnostics.presentationHealth;
   if(analyze(absent,sha).runtimeHealth.presentationHealth!==null)throw Error("unavailable presentation health must remain unknown");
