@@ -397,7 +397,13 @@ final class V8RuntimeJournal {
     }
     private var nextGPU:UInt64=0
     private var outstanding:[UInt64:GPUReceipt]=[:]
-    private var lastGPUProgress:Double?
+    // Each admitted receipt retains its own timeout until the actual
+    // completion/cancellation. Unrelated work cannot mask an older hang.
+    private var outstandingSince:[UInt64:Double]=[:]
+    private func rebaseGPUTimeoutLocked(now:Double){
+        guard now.isFinite,now>=0 else{return}
+        for id in outstanding.keys{outstandingSince[id]=now}
+    }
     private let gpuStallSeconds=15.0
     // Independent active-surface progress, including the case where no
     // command is outstanding. A reservation or cancellation is not a
@@ -554,12 +560,21 @@ final class V8RuntimeJournal {
         lock.lock();defer{lock.unlock()}
         return value==epoch && retirementEpoch==nil && pendingFreezeEpoch==nil && !surfacePaused && phase != .suspended && phase != .failed
     }
+    // Failure announcements may reach the main queue after the journal
+    // entered its terminal phase. Admit that exact epoch's error text,
+    // never an ordinary HUD update or retired/suspended owner.
+    func acceptsReport(epoch value:UInt64,terminal:Bool)->Bool{
+        lock.lock();defer{lock.unlock()}
+        guard value==epoch,retirementEpoch==nil else{return false}
+        if phase == .failed{return terminal}
+        return pendingFreezeEpoch==nil && !surfacePaused && phase != .suspended
+    }
     // Surface/modal and app lifecycle both invalidate old frame evidence.
     // Outstanding GPU receipts remain owned until real callbacks arrive.
     func setSurfacePaused(_ paused:Bool,now:Double=ProcessInfo.processInfo.systemUptime) {
         lock.lock();defer{lock.unlock()}
         guard retirementEpoch==nil,surfacePaused != paused else{return}
-        surfacePaused=paused;epoch &+= 1;startupPresentationPending.removeAll();lastGPUProgress=outstanding.isEmpty ? nil:now
+        surfacePaused=paused;epoch &+= 1;startupPresentationPending.removeAll();rebaseGPUTimeoutLocked(now:now)
         if paused && simulationExpected {pendingFreezeEpoch=epoch}
         append("scope",paused ? "surface paused":"surface resumed")
     }
@@ -568,15 +583,14 @@ final class V8RuntimeJournal {
         guard value==epoch,retirementEpoch==nil,pendingFreezeEpoch==nil,!surfacePaused,phase != .suspended,phase != .failed,outstanding.count<2,now.isFinite else{return nil}
         nextGPU &+= 1
         let receipt=GPUReceipt(epoch:value,id:nextGPU)
-        if outstanding.isEmpty{lastGPUProgress=now}
-        outstanding[receipt.id]=receipt
+        outstanding[receipt.id]=receipt;outstandingSince[receipt.id]=now
         return receipt
     }
     @discardableResult func finishGPUFrame(_ receipt:GPUReceipt,now:Double=ProcessInfo.processInfo.systemUptime,completedSuccessfully:Bool=false)->Bool {
         lock.lock();defer{lock.unlock()}
         guard outstanding[receipt.id]==receipt else{return false}
         outstanding.removeValue(forKey:receipt.id)
-        lastGPUProgress=outstanding.isEmpty ? nil:now
+        outstandingSince.removeValue(forKey:receipt.id)
         startupPresentationPending.removeValue(forKey:receipt.id)
         let current=receipt.epoch==epoch && retirementEpoch==nil && pendingFreezeEpoch==nil && !surfacePaused && phase != .suspended && phase != .failed
         if !current {staleCallbacks &+= 1}
@@ -590,7 +604,7 @@ final class V8RuntimeJournal {
         lock.lock();defer{lock.unlock()}
         guard outstanding[receipt.id]==receipt else{return (false,false,false,false)}
         outstanding.removeValue(forKey:receipt.id)
-        lastGPUProgress=outstanding.isEmpty ? nil:now
+        outstandingSince.removeValue(forKey:receipt.id)
         guard receipt.epoch==epoch,retirementEpoch==nil,pendingFreezeEpoch==nil,!surfacePaused,phase != .suspended,phase != .failed else{
             startupPresentationPending.removeValue(forKey:receipt.id)
             staleCallbacks &+= 1;return (false,false,false,false)
@@ -633,9 +647,10 @@ final class V8RuntimeJournal {
     func checkGPUStall(now:Double)->Bool {
         lock.lock();defer{lock.unlock()}
         guard retirementEpoch==nil,now.isFinite,!surfacePaused,phase != .suspended,phase != .failed,
-              !outstanding.isEmpty,let lastGPUProgress,now-lastGPUProgress>=gpuStallSeconds else{return false}
+              let oldest=outstandingSince.min(by:{a,b in a.value==b.value ? a.key<b.key:a.value<b.value}),
+              now-oldest.value>=gpuStallSeconds else{return false}
         phase = .failed
-        append("phase","failed GPU no completion for 15 active seconds; outstanding=\(outstanding.count)")
+        append("phase","failed GPU receipt=\(oldest.key) no completion for 15 active seconds; outstanding=\(outstanding.count)")
         return true
     }
     @discardableResult func scopedFailure(_ detail:String,epoch value:UInt64)->Bool {
@@ -663,14 +678,14 @@ final class V8RuntimeJournal {
         lock.lock();defer{lock.unlock()}
         guard retirementEpoch==nil,phase != .failed, phase != next else{return}
         // A late GPU completion must never revive a failed or suspended session.
-        if next == .suspended {beforeSuspend=phase;epoch &+= 1;startupPresentationPending.removeAll();lastGPUProgress=nil;if simulationExpected{pendingFreezeEpoch=epoch}}
+        if next == .suspended {beforeSuspend=phase;epoch &+= 1;startupPresentationPending.removeAll();if simulationExpected{pendingFreezeEpoch=epoch}}
         else if phase == .suspended && next != .failed {return}
         phase=next;append("phase",next.rawValue+" "+detail)
     }
     func resume() {
         lock.lock();defer{lock.unlock()}
         guard retirementEpoch==nil,phase == .suspended else{return}
-        epoch &+= 1;startupPresentationPending.removeAll();lastGPUProgress=outstanding.isEmpty ? nil:ProcessInfo.processInfo.systemUptime
+        epoch &+= 1;startupPresentationPending.removeAll();rebaseGPUTimeoutLocked(now:ProcessInfo.processInfo.systemUptime)
         phase=beforeSuspend;append("phase","resume "+phase.rawValue)
     }
     func record(_ kind:String,_ detail:String) {
