@@ -89,7 +89,7 @@ jobs:
       - name: V3 exact recovery disk fixture (no IPA)
         run: |
           set -euo pipefail
-          swiftc Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV12CheckpointStore.swift Tests/Native/CheckpointV3Harness/main.swift -o /tmp/v15-checkpoint-exact
+          swiftc Apps/NYC-iOS/NativeV8/NYCV15CivicCourt.swift Apps/NYC-iOS/NativeV8/NYCV15Hospital.swift Apps/NYC-iOS/NativeV8/NYCV15Lodging.swift Apps/NYC-iOS/NativeV8/NYCV9Time.swift Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift Apps/NYC-iOS/NativeV8/NYCV15RetailCatalog.swift Apps/NYC-iOS/NativeV8/NYCV15RetailSpace.swift Apps/NYC-iOS/NativeV8/NYCV15RetailMesh.swift Apps/NYC-iOS/NativeV8/NYCV12ActorCheckpoint.swift Apps/NYC-iOS/NativeV8/NYCV12CheckpointStore.swift Tests/Native/CheckpointV3Harness/main.swift -o /tmp/v15-checkpoint-exact
           /tmp/v15-checkpoint-exact
       - run: brew install xcodegen
       - name: Prepare optional source-check resource directories (not a package)
