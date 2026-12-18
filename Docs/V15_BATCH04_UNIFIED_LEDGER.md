@@ -456,3 +456,12 @@ Owner explicitly requires retaining prior validated optimization and avoiding re
 - Exact Native run 50313924725 passed C++, the full Swift harness and offline evidence. It includes V15_RECOVERY_PROGRESS, V15_PRESENTATION_RECOVERY_GATE, V15_RENDER_STARVATION, GPU receipt watchdog, terminal-report fencing, V15_PLAYER_ANTICIPATORY_YIELD, receding crossing lease, pedestrian reservation, head-on retreat, crossing recovery and checkpoint replay. This gives engineering evidence for the reported pedestrian pile-up and vehicle-yield paths.
 - Apple SDK and simulator output remain separate gates. The new CheckpointV3 exact-disk fixture is queued in the Apple workflow and has not yet produced an exact-head result. No physical iPhone display, 60 FPS, audio route or input qualification is claimed.
 - Strict integrated engineering score moves from **6/20 (30%) to 9/20 (45%)**. The additional three points are limited to current-epoch recovery proof, foreground stall dispatch and Native pedestrian/traffic behavior evidence. Exact disk readback and Apple source compilation remain open, so the 50% target is not yet declared.
+
+
+## Round 75 — exact checkpoint verification and 50% gate
+
+- 7114fbc added the Apple exact-disk fixture with the complete runtime dependency set. Its first SDK attempt reached the fixture successfully, then exposed a Swift 6 Apple-only capture error in the new foreground stall log. 126e5ed fixes that capture explicitly with `self.journal`; no runtime behavior or recovery policy was relaxed.
+- Native Development Checks run 50316355807 passed Swift, C++, and offline evidence. The walker simulator run 50316355885 passed the retained original pack and production vertex/material/environment regression.
+- Apple SDK retry run 50316355867, attempt 2, job 155217496676 passed every step. `V15_EXACT_RECOVERY_DISK PASS` confirms same-view state change, owner fence, reserved sequence and safe manual fallback. The full simulator target reports `BUILD SUCCEEDED`; static resource, aerospace, parking, walker and road membership receipts also passed. No IPA was packaged.
+- Exact recovery is now verified on the complete Apple source path and the Native path. Strict integrated engineering score moves from **9/20 (45%) to 10/20 (50%)**.
+- This 50% is an engineering-evidence milestone, not physical acceptance. Physical iPhone black-screen/freeze behavior, sustained 60 FPS, audio route, controller feel, and release packaging remain open. The repository remains in development mode; no version freeze or IPA release is authorized.
