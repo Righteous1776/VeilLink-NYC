@@ -419,14 +419,32 @@ final class V8RuntimeJournal {
         return result
     }
     // Missing callbacks are not proof of a lost display or GPU hang.
-    // Archive the observation only; never fail the world, release a GPU
-    // lease, certify a presented frame or trigger automatic restart here.
+    // The first gap is nonterminal and only archives an observation. A
+    // separate, stricter predicate below may request bounded recovery after
+    // a second active window with real GPU progress and no outstanding work.
     @discardableResult func checkPresentationGap(now:Double)->Bool{
         lock.lock();defer{lock.unlock()}
         guard activeRenderWatchLocked(),firstFrameMS != nil,presentationHealth?.epoch==epoch,
               presentationHealth?.check(now:now)==true else{return false}
         let sample=presentationHealth!.snapshot
         append("presentationGap","no valid presentation callback for >=15 active seconds; successful registered GPU commands since last observation=\(sample.completedSincePresentation); display state unknown")
+        return true
+    }
+    /// A persistent device-only callback gap may be recoverable, but it is
+    /// never promoted from one missing callback alone. Require a previously
+    /// observed drawable, two completion windows, a recent real GPU
+    /// completion, and an empty receipt set before the existing bounded
+    /// recovery budget can consider a session restart.
+    func presentationRecoveryEligible(now:Double)->Bool{
+        lock.lock();defer{lock.unlock()}
+        guard now.isFinite,activeRenderWatchLocked(),firstFrameMS != nil,
+              outstanding.isEmpty,presentationHealth?.epoch==epoch,
+              let sample=presentationHealth?.snapshot,sample.gapActive,
+              sample.completedSincePresentation >= V15PresentationHealth.minimumCompletions*2,
+              let presented=sample.lastPresentationUptime,
+              let gpu=sample.lastGPUCompletionUptime,
+              now >= presented + V15PresentationHealth.gapSeconds*2,
+              now >= gpu,now-gpu <= V15PresentationHealth.recentGPUSeconds else{return false}
         return true
     }
     private func notePresentationCompletionLocked(_ receipt:GPUReceipt,success:Bool,now:Double){
