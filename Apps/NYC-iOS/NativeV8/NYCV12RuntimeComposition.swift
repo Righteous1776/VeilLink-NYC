@@ -33,10 +33,18 @@ final class V12RuntimeComposition {
             let sim=self.journal.checkSimulationStall(now:now)
             let io=self.journal.checkIOStall(now:now)
             let proof=self.journal.checkResumeProofStall(now:now)
-            guard gpu || sim || io || proof else{return}
+            let starvation=self.journal.checkRenderStarvation(now:now)
+            guard gpu || sim || io || proof || starvation != nil else{return}
             self.audio.setActive(false)
             V12DiagnosticArchive.shared.submit(self.journal.diagnosticSnapshot())
-            onFailure(gpu ? "GPU stall: no command completion for 15 active seconds":sim ? "Simulation stall: no snapshot progress for 15 active seconds":io ? "Streaming IO stall: no completion within 45 active seconds":"Resume proof timeout: no qualifying frame within 30 active seconds")
+            let message:String
+            if gpu{message="GPU stall: no command completion for 15 active seconds"}
+            else if sim{message="Simulation stall: no snapshot progress for 15 active seconds"}
+            else if io{message="Streaming IO stall: no completion within 45 active seconds"}
+            else if proof{message="Resume proof timeout: no qualifying frame within 30 active seconds"}
+            else if starvation == .noDraw{message="Render stall: no draw callback progress for 15 active seconds"}
+            else{message="Render stall: draw callbacks without successful GPU submission for 15 active seconds"}
+            onFailure(message)
         }
         healthTimer=timer;timer.resume()
     }
