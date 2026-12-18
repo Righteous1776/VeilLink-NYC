@@ -5364,6 +5364,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let parkingSeal=try? parkingFrame?.sealForOwner()
         let parkingInbox=simulation.parkingCompletions
         let passEvidence="shadowCPUms=\(shadowEncodeMS) sceneCPUms=\(sceneEncodeMS) compositeCPUms=\(compositeEncodeMS) shadowConsidered=\(shadowSubmission.meshConsidered) shadowCulled=\(shadowSubmission.meshCulled) shadowDraws=\(shadowSubmission.meshDraws) shadowTriangles=\(shadowSubmission.meshTriangles) shadowMass=\(shadowSubmission.massInstances) meshDraws=\(meshDraws) meshPipelineChanges=\(meshPipelineChanges) meshFrustumCulled=\(meshFrustumCulled) meshFrustumTriangles=\(meshFrustumTriangles)"
+        let legacyDiagnosticTerrain=libertyCapture ? (libertyReady ? libertyTriangles:0):nil
         command.addCompletedHandler { [weak self] cb in
             defer { hdr.release(scene);_ = journal.resources.release(id:receipt.id,epoch:receipt.epoch);semaphore.signal() }
             // Read indirect GPU counts before releasing this frame slot.
@@ -5376,7 +5377,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     expectedTerrain:expectedTerrain,encodedTerrain:terrainTriangles,boroughVisible:boroughDraw?.completedCount ?? 0)
                 candidateResult=journal.completeScene(receipt,evidence:evidence,issue:faults.visualIssue)
             }else{candidateResult=nil}
-            let accepted=candidateResult?.accepted ?? journal.finishGPUFrame(receipt,completedSuccessfully:cb.status == .completed)
+            let legacyResult:(accepted:Bool,first:Bool)?
+            if !separateSimulation && cb.status == .completed{
+                legacyResult=journal.completeLegacyScene(receipt,massing:count3D,triangles:completedStatic,
+                    issue:faults.visualIssue,resourcesReady:resourcesReady,
+                    diagnosticTerrain:legacyDiagnosticTerrain)
+            }else{legacyResult=nil}
+            let accepted=candidateResult?.accepted ?? legacyResult?.accepted ?? journal.finishGPUFrame(receipt)
             guard let self else{return}
             if let photo{self.completePhoto(photo,qualified:accepted && cb.status == .completed && candidateResult?.qualified==true,epoch:frameEpoch)}
             guard accepted else{return}
@@ -5395,7 +5402,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
             else {
                 guard journal.accepts(frameEpoch) else{return}
-                let first=candidateResult?.first ?? journal.completed(massing:count3D,triangles:completedStatic,issue:faults.visualIssue,resourcesReady:resourcesReady,diagnosticTerrain:libertyCapture ? (libertyReady ? libertyTriangles:0):nil,scope:frameEpoch)
+                let first=candidateResult?.first ?? legacyResult?.first ?? false
                 if first {
                     self.logger.notice("V8_RUNTIME_FIRST_FRAME session=\(journal.session,privacy:.public) massing=\(count3D,privacy:.public) static=\(completedStatic,privacy:.public)")
                 }
@@ -5523,6 +5530,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         #if os(iOS) && !targetEnvironment(simulator)
         let presentationToken=journal.deviceTrace.registerPresentation()
         let startupPresentationRegistered=journal.registerStartupPresentation(receipt)
+        let presentationHealthRegistered=journal.registerPresentationHealth(receipt)
         let presentationTarget=cadence.fps
         drawable.addPresentedHandler{[weak model=self.model] d in
             guard journal.accepts(receipt.epoch) else{return}
@@ -5531,6 +5539,15 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                journal.observeStartupPresentation(receipt,time:time){
                 V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
             }
+            guard presentationHealthRegistered else{return}
+            let observation=journal.observePresentationHealth(receipt,time:time)
+            guard observation.accepted else{return}
+            if observation.recovered{
+                V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
+            }
+            // A lifecycle change between callbacks and handoff invalidates
+            // the old observation for the current HUD or QA window.
+            guard journal.accepts(receipt.epoch) else{return}
             model?.recordHUDPresentation(time:time)
             model?.frameEvidence.present(epoch:receipt.epoch,frame:receipt.id,time:time)
             if let token=presentationToken{
@@ -5727,6 +5744,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         #if os(iOS) && !targetEnvironment(simulator)
         let presentationToken=journal.deviceTrace.registerPresentation()
         let startupPresentationRegistered=journal.registerStartupPresentation(receipt)
+        let presentationHealthRegistered=journal.registerPresentationHealth(receipt)
         let presentationTarget=cadence.fps
         drawable.addPresentedHandler{[weak model=self.model] d in
             guard journal.accepts(receipt.epoch) else{return}
@@ -5735,6 +5753,15 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                journal.observeStartupPresentation(receipt,time:time){
                 V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
             }
+            guard presentationHealthRegistered else{return}
+            let observation=journal.observePresentationHealth(receipt,time:time)
+            guard observation.accepted else{return}
+            if observation.recovered{
+                V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
+            }
+            // A lifecycle change between callbacks and handoff invalidates
+            // the old observation for the current HUD or QA window.
+            guard journal.accepts(receipt.epoch) else{return}
             model?.recordHUDPresentation(time:time)
             model?.frameEvidence.present(epoch:receipt.epoch,frame:receipt.id,time:time)
             if let token=presentationToken{
