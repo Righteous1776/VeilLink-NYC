@@ -61,8 +61,10 @@ precondition(!scoped.checkGPUStall(now:100))
 scoped.setSurfacePaused(false,now:101)
 precondition(!scoped.finishGPUFrame(r0,now:102))
 precondition(!scoped.completed(massing:500,triangles:500,issue:nil,scope:epoch0))
-precondition(!scoped.checkGPUStall(now:116.9))
-precondition(scoped.checkGPUStall(now:117))
+// The old receipt receives a fresh active grace interval at resume,
+// not an extension when another stale receipt completes at 102.
+precondition(!scoped.checkGPUStall(now:115.99))
+precondition(scoped.checkGPUStall(now:116))
 precondition(scoped.currentPhase() == .failed)
 precondition(!scoped.finishGPUFrame(r1,now:118))
 precondition(scoped.diagnosticSnapshot().gpuOutstanding==0)
@@ -1317,3 +1319,38 @@ do{
     precondition(candidate.checkRenderStarvation(now:29) == .noDraw)
 }
 print("V15_RENDER_STARVATION PASS draw starvation, cancellation, completion, lifecycle, outstanding ownership and candidate proof separation")
+
+do{
+    let journal=V8RuntimeJournal()
+    journal.transition(.streaming)
+    let epoch=journal.scope()
+    let stuck=journal.beginGPUFrame(epoch:epoch,now:1)!
+    for t in 2...15{
+        let other=journal.beginGPUFrame(epoch:epoch,now:Double(t))!
+        precondition(journal.finishGPUFrame(other,now:Double(t),completedSuccessfully:t%2==0))
+        precondition(!journal.checkGPUStall(now:Double(t)))
+    }
+    precondition(journal.checkGPUStall(now:16))
+    precondition(journal.diagnosticSnapshot().firstFault?.detail.contains("receipt=\(stuck.id)")==true)
+    precondition(journal.diagnosticSnapshot().gpuOutstanding==1)
+    precondition(!journal.finishGPUFrame(stuck,now:17,completedSuccessfully:true))
+    precondition(journal.diagnosticSnapshot().gpuOutstanding==0)
+}
+print("V15_GPU_RECEIPT_WATCHDOG PASS unrelated completions and cancellations cannot mask an older outstanding receipt")
+
+do{
+    let journal=V8RuntimeJournal()
+    journal.transition(.streaming)
+    let old=journal.scope()
+    journal.setSurfacePaused(true,now:1)
+    journal.setSurfacePaused(false,now:2)
+    let current=journal.scope()
+    precondition(!journal.acceptsReport(epoch:old,terminal:true))
+    precondition(journal.acceptsReport(epoch:current,terminal:false))
+    precondition(journal.scopedFailure("indoor command failed",epoch:current))
+    precondition(!journal.acceptsReport(epoch:current,terminal:false))
+    precondition(journal.acceptsReport(epoch:current,terminal:true))
+    _=journal.beginRetirement()
+    precondition(!journal.acceptsReport(epoch:current,terminal:true))
+}
+print("V15_TERMINAL_REPORT PASS exact failed epoch can report, ordinary and retired callbacks denied")
