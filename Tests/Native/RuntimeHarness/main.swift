@@ -1420,6 +1420,44 @@ do{
     let journal=V8RuntimeJournal()
     journal.transition(.streaming)
     let epoch=journal.scope()
+    let start=1.0
+    let first=journal.beginGPUFrame(epoch:epoch,now:start)!
+    precondition(journal.registerPresentationHealth(first,now:start))
+    let evidence=V8RuntimeJournal.SceneEvidence(
+        build:String(repeating:"a",count:40),session:journal.session,epoch:epoch,tick:1,
+        width:844,height:390,x:12,z:34,altitude:0,flying:false,resourcesReady:true,
+        terrainReady:true,expectedMassing:200,encodedMassing:200,expectedStatic:200,
+        encodedStatic:200,expectedTerrain:0,encodedTerrain:0,boroughVisible:0)
+    precondition(journal.completeScene(first,evidence:evidence,issue:nil,now:start+0.01).qualified)
+    precondition(journal.observePresentationHealth(first,time:start+0.02,now:start+0.03).accepted)
+    precondition(!journal.checkPresentationGap(now:start+0.1))
+    for i in 1...30{
+        let time=start+Double(i)*0.5
+        let receipt=journal.beginGPUFrame(epoch:epoch,now:time)!
+        precondition(journal.registerPresentationHealth(receipt,now:time))
+        precondition(journal.finishGPUFrame(receipt,now:time+0.01,completedSuccessfully:true))
+    }
+    precondition(journal.checkPresentationGap(now:start+15.5))
+    for i in 31...60{
+        let time=start+Double(i)*0.5
+        let receipt=journal.beginGPUFrame(epoch:epoch,now:time)!
+        precondition(journal.registerPresentationHealth(receipt,now:time))
+        precondition(journal.finishGPUFrame(receipt,now:time+0.01,completedSuccessfully:true))
+    }
+    precondition(!journal.presentationRecoveryEligible(now:start+31.0))
+    precondition(journal.presentationRecoveryEligible(now:start+31.5))
+    let recoveryFrame=journal.beginGPUFrame(epoch:epoch,now:start+31.6)!
+    precondition(journal.registerPresentationHealth(recoveryFrame,now:start+31.6))
+    precondition(journal.finishGPUFrame(recoveryFrame,now:start+31.61,completedSuccessfully:true))
+    precondition(journal.observePresentationHealth(recoveryFrame,time:start+31.62,now:start+31.63).recovered)
+    precondition(!journal.presentationRecoveryEligible(now:start+31.7))
+    print("V15_PRESENTATION_RECOVERY_GATE PASS first-gap deferred, two-window persistence, recent GPU completion, empty receipts and real callback recovery")
+}
+
+do{
+    let journal=V8RuntimeJournal()
+    journal.transition(.streaming)
+    let epoch=journal.scope()
     let start=ProcessInfo.processInfo.systemUptime
     let receipt=journal.beginGPUFrame(epoch:epoch,now:start)!
     precondition(journal.registerStartupPresentation(receipt))
