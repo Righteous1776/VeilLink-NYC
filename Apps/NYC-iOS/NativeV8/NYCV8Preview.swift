@@ -1874,7 +1874,7 @@ private struct NYCV8SessionScreen: View {
                     }.padding(7).background(.black.opacity(0.8),in:Capsule()).allowsHitTesting(model.requestedMode==nil)
                      .accessibilityIdentifier("nyc.mobility.status").transition(.opacity)
                 }
-                if diagnostics || model.status.hasPrefix("FAIL:"){
+                if diagnostics || model.status.hasPrefix("FAIL:") || model.status.hasPrefix("WARN:"){
                     Text(model.status).font(.system(size:9,design:.monospaced)).lineLimit(3).padding(6).background(.black.opacity(0.7),in:RoundedRectangle(cornerRadius:8)).allowsHitTesting(false)
                 }
                 if fixedOwner != nil && fixedControlsEligible{
@@ -3405,8 +3405,12 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     // Never fake a GPU receipt or change the startup timeout.
     private func startupBlocked(_ reason:String){
         let phase=model.journal.currentPhase()
-        guard phase != .firstFrame && phase != .running && phase != .failed && phase != .suspended else{return}
         let now=ProcessInfo.processInfo.systemUptime
+        if phase == .firstFrame || phase == .running{
+            model.journal.noteRenderBlocked(reason,epoch:model.journal.scope(),now:now)
+            return
+        }
+        guard phase != .failed && phase != .suspended else{return}
         guard now-lastStartupBlockLog>=1 else{return};lastStartupBlockLog=now
         let ledger=model.journal.resources.snapshot()
         let headroom=UInt64(os_proc_available_memory())
@@ -3730,7 +3734,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let cpuMS=max(0,(submitted-now)*1000)
         command.addCompletedHandler { [weak self] buffer in
             defer { hdr.release(scene); semaphore.signal() }
-            guard journal.finishGPUFrame(receipt) else { return }
+            guard journal.finishGPUFrame(receipt,completedSuccessfully:buffer.status == .completed) else { return }
             if buffer.status != .completed {
                 DispatchQueue.main.async { [weak self] in self?.fatal("V15 survey GPU failure") }
                 return
@@ -4224,13 +4228,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let phase=model.journal.currentPhase()
         let frameEpoch=model.journal.scope()
         guard !simulationPaused && phase != .failed && phase != .suspended,model.journal.accepts(frameEpoch) else{return}
+        model.journal.noteDrawEntry(epoch:frameEpoch)
         if V15PrimarySurfaceReview.enabled {
             do { try drawSurvey(view,epoch:frameEpoch) }
             catch { fatal("V15 surface draw: \(error)") }
             return
         }
         guard let queue, let geoPipeline, let staticPipeline, let attributePipeline, let materialPipeline, let harborPipeline, let urbanEnvironment, let sourceArtwork, let waterWave, let depth, let lineStore, let staticStore, let sceneryStore, let skylineStore, let streetStore, let device = view.device,
-              view.drawableSize.width>0,view.drawableSize.height>0 else { return }
+              view.drawableSize.width>0,view.drawableSize.height>0 else {startupBlocked("renderer resources or drawable size unavailable");return }
         // Asset results own allocation reservations until the render owner
         // consumes them. Service that mailbox BEFORE drawable, frame-slot,
         // simulation-snapshot, backoff or allocation gates. Otherwise a full
@@ -4241,8 +4246,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         furnitureRenderer?.serviceAuthoredReplies(start:false)
         serviceDynamicVehicleReply()
         parkingRenderLane.service(ledger:model.journal.resources){model.journal.record("v15Parking",$0)}
-        if model.shouldHoldRender(now:ProcessInfo.processInfo.systemUptime){return}
-        if simulation.candidate && CACurrentMediaTime()<retryRenderAt{model.frameGovernor.skipRetryTick();return}
+        if model.shouldHoldRender(now:ProcessInfo.processInfo.systemUptime){startupBlocked("explicit simulator admission hold");return}
+        if simulation.candidate && CACurrentMediaTime()<retryRenderAt{startupBlocked("resource retry backoff");model.frameGovernor.skipRetryTick();return}
         guard frames.wait(timeout:.now()) == .success else {startupBlocked("frame slots busy");model.frameGovernor.skip();return}
         var submitted = false
         defer {
@@ -5282,7 +5287,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let drivingStatus = ["clear","waiting for cells","building collision","no ground"]
         let motion = driving ? " / \(Int(abs(drive.speed)*3.6)) km/h / \(drivingStatus[min(Int(drive.blocked),3)])" : ""
         let detail = "visual cells \(snapshot.chunks.count)/\(massDemands.filter{$0.priority<=2}.count) / physics cells \(physicalIDs.count) / skyline \(skylineCount) / instances \(count3D) / triangles \(staticTriangles) / borough candidates \(boroughCount) / street \(streetTriangles) / scenery \(sceneryTriangles) / terrain \(terrainTriangles) / trees \(trees) / taxis \(taxiCount) / actors \(actors) / I/O \(snapshot.pending+staticSnapshot.pending+scenery.pending)" + motion
-        let message = issue.map { "FAIL: \($0)" } ?? ((massingContinuity ? "Continuity presentation / " : !resourcesReady ? "Preparing required resources / " : count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
+        let message = issue.map { faults.visualIssue == nil && faults.recoverableActor != nil ? "WARN: NPC simulation held · \($0)" : "FAIL: \($0)" } ?? ((massingContinuity ? "Continuity presentation / " : !resourcesReady ? "Preparing required resources / " : count3D > 0 ? "GPU submitted original massing / " : "No original massing yet / ") + detail)
         let logMetrics=now-lastMetricLog>=1
         if logMetrics && !resourcesReady{
             logger.notice("V14_BOOTSTRAP_PENDING session=\(self.model.journal.session,privacy:.public) mass=\(snapshot.activeReady) static=\(staticSnapshot.activeReady) scenery=\(scenery.opened) skyline=\(skyline.opened) street=\(street.activeReady) borough=\(self.boroughRenderer?.opened == true) terrain=\(self.terrainRenderer?.opened == true) actors=\(self.actorRenderer?.ready == true) person=\(self.personRenderer?.ready == true) trees=\(self.treeRenderer?.ready == true) lights=\(self.streetLights?.ready == true) furniture=\(self.furnitureRenderer?.ready == true) issue=\(issue ?? "none",privacy:.public)")
@@ -5371,7 +5376,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     expectedTerrain:expectedTerrain,encodedTerrain:terrainTriangles,boroughVisible:boroughDraw?.completedCount ?? 0)
                 candidateResult=journal.completeScene(receipt,evidence:evidence,issue:faults.visualIssue)
             }else{candidateResult=nil}
-            let accepted=candidateResult?.accepted ?? journal.finishGPUFrame(receipt)
+            let accepted=candidateResult?.accepted ?? journal.finishGPUFrame(receipt,completedSuccessfully:cb.status == .completed)
             guard let self else{return}
             if let photo{self.completePhoto(photo,qualified:accepted && cb.status == .completed && candidateResult?.qualified==true,epoch:frameEpoch)}
             guard accepted else{return}
@@ -5390,7 +5395,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
             else {
                 guard journal.accepts(frameEpoch) else{return}
-                let first=candidateResult?.first ?? journal.completed(massing:count3D,triangles:completedStatic,issue:issue,resourcesReady:resourcesReady,diagnosticTerrain:libertyCapture ? (libertyReady ? libertyTriangles:0):nil,scope:frameEpoch)
+                let first=candidateResult?.first ?? journal.completed(massing:count3D,triangles:completedStatic,issue:faults.visualIssue,resourcesReady:resourcesReady,diagnosticTerrain:libertyCapture ? (libertyReady ? libertyTriangles:0):nil,scope:frameEpoch)
                 if first {
                     self.logger.notice("V8_RUNTIME_FIRST_FRAME session=\(journal.session,privacy:.public) massing=\(count3D,privacy:.public) static=\(completedStatic,privacy:.public)")
                 }
@@ -5646,7 +5651,8 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         let journal=model.journal,semaphore=frames
         guard let receipt=journal.beginGPUFrame(epoch:epoch) else{return false}
         let candidate=simulation.candidate
-        let photo=candidate ? encodePhoto(device:device,command:command,hdr:hdr,scene:scene,legacy:false,params:params,mode:mode,pressure:pressure,weather:.zero,roofCovered:true):nil
+        let faults=V15FrameFaultDomains(visual:[frame.physicsError],actor:frame.actorError)
+        let photo=candidate && faults.allowsSimulationDependentEvidence ? encodePhoto(device:device,command:command,hdr:hdr,scene:scene,legacy:false,params:params,mode:mode,pressure:pressure,weather:.zero,roofCovered:true):nil
         let tracked=simulation.candidate ? trackedStreamResources():[]
         if simulation.candidate{journal.resources.updateTrackedGPUResident(tracked)}
         guard journal.resources.admit(id:receipt.id,epoch:receipt.epoch,bytes:scene.bytes+(photo?.allocationBytes ?? 0),tracked:tracked) else{
@@ -5677,9 +5683,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     width:width,height:height,x:observer.x,z:observer.z,altitude:0,flying:false,resourcesReady:true,terrainReady:false,
                     expectedMassing:0,encodedMassing:0,expectedStatic:0,encodedStatic:0,expectedTerrain:0,encodedTerrain:0,boroughVisible:0,
                     interiorRoom:indoor.room.rawValue,interiorTriangles:encoded,expectedInteriorTriangles:expected)
-                let result=journal.completeScene(receipt,evidence:evidence,issue:nil)
+                let result=journal.completeScene(receipt,evidence:evidence,issue:faults.visualIssue)
                 qualified=result.accepted && result.qualified;newEpoch=result.newEpoch
-            }else{qualified=journal.finishGPUFrame(receipt);newEpoch=false}
+            }else{qualified=journal.finishGPUFrame(receipt,completedSuccessfully:true) && faults.visualIssue==nil;newEpoch=false}
             if let photo{self.completePhoto(photo,qualified:qualified,epoch:epoch)}
             guard qualified,journal.accepts(epoch) else{return}
             let gpuMS=cb.gpuEndTime>cb.gpuStartTime ? (cb.gpuEndTime-cb.gpuStartTime)*1000 : -1
@@ -5691,11 +5697,15 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 self.logger.notice("V14_INTERIOR_GPU_COMPLETED session=\(journal.session,privacy:.public) room=\(indoor.room.rawValue,privacy:.public) sourceTriangles=\(submittedSource,privacy:.public)")
                 DispatchQueue.main.async{[weak model=self.model] in
                     guard let model,model.journal.accepts(epoch) else{return}
-                    model.persist(checkpoint:!frame.mobilityFence.allowed || frame.roadTrialUnsaved || frame.continuation?.requiresRoadPack == true ? nil:observer,scope:epoch,mobilityFence:frame.mobilityFence)
-                    if let continuation=frame.continuation{model.persistV3(continuation,receipt:receipt,mobilityFence:frame.mobilityFence)}
+                    model.persist(checkpoint:!faults.allowsSimulationDependentEvidence || !frame.mobilityFence.allowed || frame.roadTrialUnsaved || frame.continuation?.requiresRoadPack == true ? nil:observer,scope:epoch,mobilityFence:frame.mobilityFence)
+                    if faults.allowsSimulationDependentEvidence,let continuation=frame.continuation{model.persistV3(continuation,receipt:receipt,mobilityFence:frame.mobilityFence)}
                 }
             }
             if publish{
+                if !faults.allowsSimulationDependentEvidence{
+                    self.report("WARN: NPC simulation held · "+(faults.actorIssue ?? "simulation evidence unavailable"),scope:epoch)
+                    return
+                }
                 DispatchQueue.main.async{[weak model=self.model] in
                     guard let model,model.journal.accepts(epoch) else{return}
                     var visit=V13VisitSample(epoch:epoch,frame:receipt.id,x:frame.stats.x,z:frame.stats.z,speed:0,mode:frame.active.rawValue,indoors:true,pavilionUsed:indoor.used)
