@@ -2043,12 +2043,18 @@ private struct NYCV8SessionScreen: View {
             model.sampleDeviceRecording(active:!paused)
             model.sampleQAEvidence()
             model.expirePendingPhoto(now:ProcessInfo.processInfo.systemUptime)
+            let healthNow=ProcessInfo.processInfo.systemUptime
             let healthy=model.journal.currentPhase() == .running && model.journal.hasCurrentRenderProof()
-            recovery.sample(now:ProcessInfo.processInfo.systemUptime,active:!paused,healthy:healthy)
-            if V12RuntimeComposition.candidateEnabled,!paused,!model.retiring,model.journal.eligibleForRecovery(),
-               recovery.claim(active:true,eligible:true,checkpoint:model.hasRecoveryCheckpoint(),headroom:UInt64(os_proc_available_memory())){
+            recovery.sample(now:healthNow,active:!paused,healthy:healthy)
+            let resumeRecovery=model.journal.eligibleForRecovery()
+            let presentationRecovery=model.journal.presentationRecoveryEligible(now:healthNow)
+            if V12RuntimeComposition.candidateEnabled,!paused,!model.retiring,
+               (resumeRecovery || presentationRecovery),
+               recovery.claim(active:true,eligible:(resumeRecovery || presentationRecovery),
+                              checkpoint:model.hasRecoveryCheckpoint(),headroom:UInt64(os_proc_available_memory())){
                 resetInput(cancel:true)
-                model.journal.record("scope","bounded automatic recovery attempt \(recovery.count)")
+                let cause=presentationRecovery && !resumeRecovery ? "persistent presentation gap":"resume proof"
+                model.journal.record("scope","bounded automatic recovery attempt \(recovery.count) cause=\(cause)")
                 model.persist()
                 model.requestRestart(resume:true,automatic:true,perform:restart)
             }
