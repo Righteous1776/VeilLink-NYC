@@ -146,7 +146,7 @@ final class V12CheckpointStore {
         queue.sync{
             let disk=loadInternal()
             lock.lock()
-            let owner=active,readback=verified,idle=!draining && pending==nil && lastError==nil
+            let owner = active,readback = verified,idle = !draining && pending == nil && lastError == nil
             lock.unlock()
             guard owner==session,idle,let disk,readback==disk,disk.build==build,
                   disk.session==session,disk.schema==3,
