@@ -399,6 +399,63 @@ final class V8RuntimeJournal {
     private var outstanding:[UInt64:GPUReceipt]=[:]
     private var lastGPUProgress:Double?
     private let gpuStallSeconds=15.0
+    // Independent active-surface progress, including the case where no
+    // command is outstanding. A reservation or cancellation is not a
+    // completed frame. Lifecycle epochs fence all observations.
+    private var renderWatchEpoch:UInt64?
+    private var renderWatchStart:Double?
+    private var lastRenderCompletion:Double?
+    private var lastDrawEntry:Double?
+    private var lastRenderBlock:String?
+    private func prepareRenderWatchLocked(now:Double){
+        if renderWatchEpoch != epoch {
+            renderWatchEpoch=epoch;renderWatchStart=now
+            lastRenderCompletion=nil;lastDrawEntry=nil;lastRenderBlock=nil
+        }
+    }
+    private func activeRenderWatchLocked()->Bool{
+        retirementEpoch==nil && pendingFreezeEpoch==nil && !surfacePaused &&
+            (phase == .firstFrame || phase == .running)
+    }
+    func noteDrawEntry(epoch value:UInt64,now:Double=ProcessInfo.processInfo.systemUptime){
+        lock.lock();defer{lock.unlock()}
+        guard value==epoch,now.isFinite,now>=0,activeRenderWatchLocked() else{return}
+        prepareRenderWatchLocked(now:now)
+        lastDrawEntry=max(lastDrawEntry ?? now,now)
+    }
+    func noteRenderBlocked(_ reason:String,epoch value:UInt64,now:Double=ProcessInfo.processInfo.systemUptime){
+        lock.lock();defer{lock.unlock()}
+        guard value==epoch,now.isFinite,now>=0,activeRenderWatchLocked(),!reason.isEmpty else{return}
+        prepareRenderWatchLocked(now:now)
+        lastRenderBlock=String(decoding:reason.utf8.prefix(120),as:UTF8.self)
+    }
+    private func noteRenderCompletionLocked(now:Double){
+        guard now.isFinite,now>=0 else{return}
+        prepareRenderWatchLocked(now:now)
+        // Delayed callbacks must not move the progress clock backwards.
+        if now >= (lastRenderCompletion ?? now){
+            lastRenderCompletion=now;lastRenderBlock=nil
+        }
+    }
+    enum RenderStarvation:String,Equatable{
+        case noDraw,noSubmission
+    }
+    // Existing GPU watchdog owns outstanding work; this watchdog only
+    // detects starvation with an empty GPU queue after actual startup.
+    // Never fabricate a frame receipt, release a lease or restart the app.
+    func checkRenderStarvation(now:Double)->RenderStarvation?{
+        lock.lock();defer{lock.unlock()}
+        guard now.isFinite,now>=0,activeRenderWatchLocked(),firstFrameMS != nil else{return nil}
+        prepareRenderWatchLocked(now:now)
+        guard outstanding.isEmpty,let since=lastRenderCompletion ?? renderWatchStart,
+              now-since>=gpuStallSeconds else{return nil}
+        let kind:RenderStarvation
+        if let draw=lastDrawEntry,now-draw<gpuStallSeconds{kind = .noSubmission}
+        else{kind = .noDraw}
+        phase = .failed
+        append("phase","failed render starvation kind=\(kind.rawValue) no successful GPU command for 15 active seconds; lastBlock=\(lastRenderBlock ?? "none")")
+        return kind
+    }
     let resources=V12ResourceAuthority()
     let deviceTrace=V12DeviceTrace()
     private var simulationHeartbeat:Double?
@@ -515,7 +572,7 @@ final class V8RuntimeJournal {
         outstanding[receipt.id]=receipt
         return receipt
     }
-    @discardableResult func finishGPUFrame(_ receipt:GPUReceipt,now:Double=ProcessInfo.processInfo.systemUptime)->Bool {
+    @discardableResult func finishGPUFrame(_ receipt:GPUReceipt,now:Double=ProcessInfo.processInfo.systemUptime,completedSuccessfully:Bool=false)->Bool {
         lock.lock();defer{lock.unlock()}
         guard outstanding[receipt.id]==receipt else{return false}
         outstanding.removeValue(forKey:receipt.id)
@@ -523,6 +580,7 @@ final class V8RuntimeJournal {
         startupPresentationPending.removeValue(forKey:receipt.id)
         let current=receipt.epoch==epoch && retirementEpoch==nil && pendingFreezeEpoch==nil && !surfacePaused && phase != .suspended && phase != .failed
         if !current {staleCallbacks &+= 1}
+        else if completedSuccessfully{noteRenderCompletionLocked(now:now)}
         return current
     }
     /// Candidate successful GPU completion: consume the exact receipt and
@@ -537,6 +595,7 @@ final class V8RuntimeJournal {
             startupPresentationPending.removeValue(forKey:receipt.id)
             staleCallbacks &+= 1;return (false,false,false,false)
         }
+        noteRenderCompletionLocked(now:now)
         frames+=1
         guard evidence.epoch==receipt.epoch,evidence.session==session,issue==nil,let scene=evidence.classification else{
             startupPresentationPending.removeValue(forKey:receipt.id)
