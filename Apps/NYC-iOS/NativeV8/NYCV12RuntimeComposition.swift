@@ -34,6 +34,11 @@ final class V12RuntimeComposition {
             let io=self.journal.checkIOStall(now:now)
             let proof=self.journal.checkResumeProofStall(now:now)
             let starvation=self.journal.checkRenderStarvation(now:now)
+            // Presentation observation gaps are nonterminal. They are
+            // separately persisted even when GPU and simulation are healthy.
+            if self.journal.checkPresentationGap(now:now){
+                V12DiagnosticArchive.shared.submit(self.journal.diagnosticSnapshot())
+            }
             guard gpu || sim || io || proof || starvation != nil else{return}
             self.audio.setActive(false)
             V12DiagnosticArchive.shared.submit(self.journal.diagnosticSnapshot())
