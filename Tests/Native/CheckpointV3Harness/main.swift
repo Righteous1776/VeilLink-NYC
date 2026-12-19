@@ -337,3 +337,63 @@ do{
     precondition(exact.cachedReadback()==first)
     print("V15_EXACT_RECOVERY_DISK PASS same-view state change, owner fence, reserved sequence and safe manual fallback")
 }
+
+
+// The production automatic path verifies on the store's disk lane and
+// hands off the full validated record without another synchronous read.
+do{
+    let folder=root.appendingPathComponent("async-recovery")
+    let source=V12CheckpointStore(folder:folder,build:build)
+    let owner=UUID().uuidString,successor=UUID().uuidString
+    source.activate(session:owner)
+    source.submit(session:owner,epoch:1,frameID:1,state:state)
+    let initial=source.load()!
+    func proof(_ expected:V12CheckpointRecord)->V12CheckpointStore.RecoveryProof?{
+        let signal=DispatchSemaphore(value:0)
+        var result:V12CheckpointStore.RecoveryProof?
+        source.prepareRecovery(session:owner,expected:expected){
+            precondition(!Thread.isMainThread)
+            result=$0
+            signal.signal()
+        }
+        precondition(signal.wait(timeout:.now()+5) == .success)
+        return result
+    }
+    let stale=proof(initial)!
+    source.submit(session:owner,epoch:1,frameID:2,state:state)
+    let current=source.load()!
+    precondition(current.sequence>initial.sequence)
+    precondition(source.transferRecovery(stale,successor:successor)==nil)
+    precondition(proof(initial)==nil)
+    let verified=proof(current)!
+    let unrelated=V12CheckpointStore(folder:folder,build:build)
+    precondition(unrelated.transferRecovery(verified,successor:successor)==nil)
+    precondition(source.transferRecovery(verified,successor:owner)==nil)
+    precondition(source.transferRecovery(verified,successor:"bad-id")==nil)
+    let handoff=source.transferRecovery(verified,successor:successor)!
+    precondition(handoff.successor==successor && handoff.record==current)
+    precondition(source.transferRecovery(verified,successor:UUID().uuidString)==nil)
+    source.submit(session:owner,epoch:2,frameID:3,state:state)
+    precondition(source.load()==current)
+    source.submit(session:successor,epoch:1,frameID:1,state:state)
+    let next=source.load()!
+    precondition(next.session==successor && next.sequence==current.sequence+1)
+    print("V15_ASYNC_EXACT_RECOVERY_HANDOFF PASS disk lane, stale proof, cross-store rejection, one-use transfer, full-state identity and successor write")
+}
+do{
+    let folder=root.appendingPathComponent("async-recovery-corrupt")
+    let source=V12CheckpointStore(folder:folder,build:build)
+    let owner=UUID().uuidString
+    source.activate(session:owner)
+    source.submit(session:owner,epoch:1,frameID:1,state:state)
+    let initial=source.load()!
+    try Data("damaged counter".utf8).write(to:folder.appendingPathComponent("sequence.json"),options:.atomic)
+    let signal=DispatchSemaphore(value:0)
+    source.prepareRecovery(session:owner,expected:initial){result in
+        precondition(result==nil)
+        signal.signal()
+    }
+    precondition(signal.wait(timeout:.now()+5) == .success)
+    precondition(source.cachedReadback()==initial)
+    print("V15_ASYNC_RECOVERY_CORRUPTION PASS invalid counter cannot produce handoff proof")
+}

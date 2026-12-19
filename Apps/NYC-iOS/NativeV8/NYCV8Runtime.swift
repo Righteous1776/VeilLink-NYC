@@ -307,7 +307,8 @@ final class V8RuntimeJournal {
     }
     private let lock=NSLock()
     private let start=ProcessInfo.processInfo.systemUptime
-    let session=UUID().uuidString
+    let session:String
+    init(session:String=UUID().uuidString){self.session=session}
     private var phase:Phase = .boot
     private var beforeSuspend:Phase = .boot
     private var firstFrameMS:Int?
@@ -518,6 +519,37 @@ final class V8RuntimeJournal {
             lastRenderCompletion=now;lastRenderBlock=nil
         }
     }
+    /// A single atomic watchdog transaction. The production health owner
+    /// consumes this receipt; individual probes remain available to fixtures.
+    enum RuntimeFaultDomain:String,Equatable {
+        case gpu,simulation,streamingIO,resumeProof,noDraw,noSubmission
+        var message:String {
+            switch self {
+            case .gpu:return "GPU stall: no command completion for 15 active seconds"
+            case .simulation:return "Simulation stall: no snapshot progress for 15 active seconds"
+            case .streamingIO:return "Streaming IO stall: no completion within 45 active seconds"
+            case .resumeProof:return "Resume proof timeout: no qualifying frame within 30 active seconds"
+            case .noDraw:return "Render stall: no draw callback progress for 15 active seconds"
+            case .noSubmission:return "Render stall: draw callbacks without successful GPU submission for 15 active seconds"
+            }
+        }
+    }
+    struct RuntimeFaultReceipt:Equatable {
+        let epoch:UInt64
+        let domain:RuntimeFaultDomain
+    }
+    func pollTerminalHealth(now:Double)->RuntimeFaultReceipt?{
+        lock.lock();defer{lock.unlock()}
+        let domain:RuntimeFaultDomain
+        if checkGPUStallLocked(now:now){domain = .gpu}
+        else if checkSimulationStallLocked(now:now){domain = .simulation}
+        else if checkIOStallLocked(now:now){domain = .streamingIO}
+        else if checkResumeProofStallLocked(now:now){domain = .resumeProof}
+        else if let starvation=checkRenderStarvationLocked(now:now){
+            domain=starvation == .noDraw ? .noDraw:.noSubmission
+        }else{return nil}
+        return .init(epoch:epoch,domain:domain)
+    }
     enum RenderStarvation:String,Equatable{
         case noDraw,noSubmission
     }
@@ -526,6 +558,9 @@ final class V8RuntimeJournal {
     // Never fabricate a frame receipt, release a lease or restart the app.
     func checkRenderStarvation(now:Double)->RenderStarvation?{
         lock.lock();defer{lock.unlock()}
+        return checkRenderStarvationLocked(now:now)
+    }
+    private func checkRenderStarvationLocked(now:Double)->RenderStarvation?{
         guard now.isFinite,now>=0,activeRenderWatchLocked(),firstFrameMS != nil else{return nil}
         prepareRenderWatchLocked(now:now)
         guard outstanding.isEmpty,let since=lastRenderCompletion ?? renderWatchStart,
@@ -573,6 +608,9 @@ final class V8RuntimeJournal {
     }
     func checkResumeProofStall(now:Double)->Bool{
         lock.lock();defer{lock.unlock()}
+        return checkResumeProofStallLocked(now:now)
+    }
+    private func checkResumeProofStallLocked(now:Double)->Bool{
         guard retirementEpoch==nil,simulationExpected,now.isFinite,!surfacePaused,phase != .suspended,phase != .failed,
               pendingFreezeEpoch==nil,firstFrameMS != nil,renderProofEpoch != epoch else{
             proofWatchEpoch=nil;proofWatchStart=nil;return false
@@ -589,6 +627,9 @@ final class V8RuntimeJournal {
     }
     func checkIOStall(now:Double)->Bool{
         lock.lock();defer{lock.unlock()}
+        return checkIOStallLocked(now:now)
+    }
+    private func checkIOStallLocked(now:Double)->Bool{
         guard retirementEpoch==nil,simulationExpected,now.isFinite,!surfacePaused,phase != .suspended,phase != .failed else{return false}
         if ioEpoch != epoch {ioEpoch=epoch;ioGraceStart=now}
         guard let oldest=resources.oldestUnfinishedIO(),now-max(oldest,ioGraceStart)>=45 else{return false}
@@ -618,6 +659,9 @@ final class V8RuntimeJournal {
     }
     func checkSimulationStall(now:Double)->Bool{
         lock.lock();defer{lock.unlock()}
+        return checkSimulationStallLocked(now:now)
+    }
+    private func checkSimulationStallLocked(now:Double)->Bool{
         guard retirementEpoch==nil,simulationExpected,now.isFinite,!surfacePaused,phase != .suspended,phase != .failed else{return false}
         // A fresh active epoch receives a full timeout grace interval.
         if simulationEpoch != epoch {simulationEpoch=epoch;simulationHeartbeat=now;return false}
@@ -725,6 +769,9 @@ final class V8RuntimeJournal {
     // attempt recovery when a GPU command has not actually completed.
     func checkGPUStall(now:Double)->Bool {
         lock.lock();defer{lock.unlock()}
+        return checkGPUStallLocked(now:now)
+    }
+    private func checkGPUStallLocked(now:Double)->Bool{
         guard retirementEpoch==nil,now.isFinite,!surfacePaused,phase != .suspended,phase != .failed,
               let oldest=outstandingSince.min(by:{a,b in a.value==b.value ? a.key<b.key:a.value<b.value}),
               now-oldest.value>=gpuStallSeconds else{return false}

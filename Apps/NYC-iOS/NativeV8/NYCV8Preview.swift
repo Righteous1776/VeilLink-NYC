@@ -17,12 +17,14 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published private(set) var retiring=false
     fileprivate var retireSession:((@escaping(Bool)->Void)->Void)?
     fileprivate var resumeStartup:(()->Void)?
-    func requestRestart(resume:Bool,automatic:Bool=false,perform:@escaping(Bool)->Void){
+    private var pendingRecovery:UUID?
+    func requestRestart(resume:Bool,automatic:Bool=false,
+                        perform:@escaping(Bool,V12CheckpointStore.RecoveryHandoff?)->Void){
         guard !retiring else{return}
-        guard Self.candidateEnabled else{perform(resume);return}
+        guard Self.candidateEnabled else{perform(resume,nil);return}
         guard let retireSession else{status="FAIL: runtime owner unavailable; relaunch app";return}
-        // Capture the exact record before the old owner begins draining. A
-        // post-drain disk lookup is allowed only to revalidate this record.
+        // Capture the exact record before retirement. Only the disk lane may
+        // validate it; neither the foreground poll nor the successor rereads it.
         let expected = automatic ? recoveryRecord(epoch:journal.scope()) : nil
         if automatic && expected == nil{
             status="FAIL: automatic recovery has no verified same-epoch checkpoint"
@@ -30,22 +32,45 @@ final class NYCV8PreviewModel: ObservableObject {
             persist()
             return
         }
+        let attempt=automatic ? UUID():nil
+        pendingRecovery=attempt
         retiring=true;status="Retiring previous runtime…"
         retireSession{[weak self] drained in
             guard let self else{return}
-            if drained {
-                let memoryOK=UInt64(os_proc_available_memory()) >= 768*1024*1024
-                let activeOK=UIApplication.shared.applicationState == .active
-                let diskOK=automatic ? (expected.flatMap{Self.v3.exactRecoveryReadback(session:self.journal.session,expected:$0)} != nil) : true
-                if automatic && (!activeOK || !memoryOK || !diskOK) {
-                    self.status="FAIL: automatic recovery refused after retirement; exact checkpoint changed"
-                    self.journal.record("scope","recovery admission refused after drain active=(activeOK) memory=(memoryOK) exact=(diskOK)")
-                    self.persist()
-                    return
-                }
-                perform(resume)
+            guard drained else{
+                self.pendingRecovery=nil
+                self.status="FAIL: old resources still in flight; relaunch app after completion"
+                self.persist();return
             }
-            else {self.status="FAIL: old resources still in flight; relaunch app after completion";self.persist()}
+            guard automatic else{perform(resume,nil);return}
+            guard let expected,let attempt,self.pendingRecovery==attempt else{return}
+            self.status="Verifying exact recovery checkpoint…"
+            // A stalled disk must not block the main thread or admit a late
+            // restart. The outstanding worker keeps its actual queue ownership.
+            DispatchQueue.main.asyncAfter(deadline:.now()+15){[weak self] in
+                guard let self,self.pendingRecovery==attempt else{return}
+                self.pendingRecovery=nil
+                self.status="FAIL: automatic recovery disk verification timed out; relaunch app"
+                self.journal.record("scope","exact checkpoint verification deadline expired")
+                self.persist()
+            }
+            Self.v3.prepareRecovery(session:self.journal.session,expected:expected){[weak self] proof in
+                DispatchQueue.main.async{[weak self] in
+                    guard let self,self.pendingRecovery==attempt else{return}
+                    self.pendingRecovery=nil
+                    let activeOK=UIApplication.shared.applicationState == .active
+                    let memoryOK=UInt64(os_proc_available_memory()) >= 768*1024*1024
+                    let ownerOK=UserDefaults.standard.string(forKey:Self.ownerKey)==self.journal.session
+                    guard activeOK,memoryOK,ownerOK,self.journal.retirementStatus().drained,
+                          let proof,let handoff=Self.v3.transferRecovery(proof,successor:UUID().uuidString) else{
+                        self.status="FAIL: automatic recovery admission refused; relaunch app"
+                        self.journal.record("scope","recovery admission refused after drain active=\(activeOK) memory=\(memoryOK) owner=\(ownerOK) diskProof=\(proof != nil)")
+                        self.persist()
+                        return
+                    }
+                    perform(true,handoff)
+                }
+            }
         }
     }
     @Published private(set) var architectureProbe="waiting"
@@ -122,7 +147,7 @@ final class NYCV8PreviewModel: ObservableObject {
             self.architectureProbe="\(stage) tick=\(tick) frames=\(frames)"
         }
     }
-    let journal=V8RuntimeJournal()
+    let journal:V8RuntimeJournal
     let performance=V8PerformanceWindow()
     let frameEvidence=V15FrameEvidenceWindow()
     let frameGovernor=V10FrameGovernor(settings:V13PerformanceSettings.selected)
@@ -135,21 +160,15 @@ final class NYCV8PreviewModel: ObservableObject {
     let continuation:V12CheckpointState?
     private static let journalKey="NYC.V8.journal.v1"
     private static let ownerKey="NYC.V8.journal.owner"
-    private func recoveryRecord(epoch:UInt64?=nil,verifyDisk:Bool=false)->V12CheckpointRecord?{
-        let record:V12CheckpointRecord?
-        if verifyDisk{
-            record=Self.v3.exactRecoveryReadback(session:journal.session)
-        }else{
-            record=Self.v3.cachedReadback()
-        }
-        guard Self.candidateEnabled,let r=record,r.session==journal.session,
+    private func recoveryRecord(epoch:UInt64?=nil)->V12CheckpointRecord?{
+        guard Self.candidateEnabled,let r=Self.v3.cachedReadback(),r.session==journal.session,
               r.build==(Bundle.main.object(forInfoDictionaryKey:"NYCBuildCommit") as? String ?? ""),
               epoch.map({r.epoch==$0}) ?? true,r.state.valid,
               r.state.actors != nil,r.state.motion != nil else{return nil}
         return r
     }
-    func hasRecoveryCheckpoint(epoch:UInt64?=nil,verifyDisk:Bool=false)->Bool{
-        recoveryRecord(epoch:epoch,verifyDisk:verifyDisk) != nil
+    func hasRecoveryCheckpoint(epoch:UInt64?=nil)->Bool{
+        recoveryRecord(epoch:epoch) != nil
     }
     static func hasSavedObserver()->Bool {
         if candidateEnabled, v3.cachedReadback() != nil{return true}
@@ -159,18 +178,25 @@ final class NYCV8PreviewModel: ObservableObject {
         if candidateEnabled,let r=v3.load(){return r.state.observer}
         return V8ObserverCheckpoint.decode(UserDefaults.standard.data(forKey:checkpointKey))
     }
-    init(checkpoint:V8ObserverCheckpoint?=nil) {
-        self.checkpoint=checkpoint
-        if Self.candidateEnabled,let checkpoint,let r=Self.v3.load(),r.state.observer==checkpoint{continuation=r.state}else{continuation=nil}
-        if Self.candidateEnabled{Self.v3.activate(session:journal.session)}
+    init(checkpoint:V8ObserverCheckpoint?=nil,handoff:V12CheckpointStore.RecoveryHandoff?=nil) {
+        journal=V8RuntimeJournal(session:handoff?.successor ?? UUID().uuidString)
+        if let handoff{
+            // The store has already atomically assigned this fresh owner.
+            self.checkpoint=handoff.record.state.observer
+            continuation=handoff.record.state
+        }else{
+            self.checkpoint=checkpoint
+            if Self.candidateEnabled,let checkpoint,let r=Self.v3.load(),r.state.observer==checkpoint{continuation=r.state}else{continuation=nil}
+            if Self.candidateEnabled{Self.v3.activate(session:journal.session)}
+        }
         if let c=continuation,let t=V9TimeMode(rawValue:c.timeMode),let w=V12WeatherMode(rawValue:c.weatherMode){timeMode=t;weatherMode=w;timeLabel=t.label;weatherLabel=w.label}
         soundLabel=soundEnabled ? "Sound: On":"Sound: Off"
-        mobility.yaw=Float(checkpoint?.yaw ?? 0)
+        mobility.yaw=Float(self.checkpoint?.yaw ?? 0)
         if let data=UserDefaults.standard.data(forKey:Self.journalKey),data.count<=256*1024 {
             previous=try? JSONDecoder().decode(V8RuntimeJournal.Snapshot.self,from:data)
         }else{previous=nil}
         UserDefaults.standard.set(journal.session,forKey:Self.ownerKey)
-        journal.record("launch",checkpoint == nil ? "fresh observer" : "explicit observer restore")
+        journal.record("launch",handoff != nil ? "exact automatic recovery handoff":self.checkpoint == nil ? "fresh observer":"explicit observer restore")
         persist()
     }
     private func attachFrameEvidence(_ summary:V15FrameEvidenceWindow.Summary?,
@@ -215,6 +241,11 @@ final class NYCV8PreviewModel: ObservableObject {
         Self.v3.submit(session:journal.session,epoch:receipt.epoch,frameID:receipt.id,state:state)
     }
     func lifecycle(active:Bool) {
+        if !active,pendingRecovery != nil{
+            pendingRecovery=nil
+            status="FAIL: automatic recovery invalidated by lifecycle; relaunch app"
+            journal.record("scope","automatic recovery cancelled by lifecycle")
+        }
         lock.lock()
         mobility.externalPresentation(active:active,now:ProcessInfo.processInfo.systemUptime)
         lock.unlock()
@@ -241,30 +272,6 @@ final class NYCV8PreviewModel: ObservableObject {
         }
     }
 
-    /// Poll terminal liveness fences from the foreground health loop. The
-    /// journal owns actual receipt, pulse and I/O timestamps.
-    func checkRuntimeStalls(active:Bool){
-        guard active,!retiring else{return}
-        let now=ProcessInfo.processInfo.systemUptime
-        let reason:String?
-        if journal.checkGPUStall(now:now){
-            reason="GPU completion stalled"
-        }else if journal.checkSimulationStall(now:now){
-            reason="simulation owner stopped publishing"
-        }else if journal.checkIOStall(now:now){
-            reason="monitored streaming I/O stalled"
-        }else if journal.checkResumeProofStall(now:now){
-            reason="resume render proof stalled"
-        }else if let starvation=journal.checkRenderStarvation(now:now){
-            reason="render starvation \(starvation.rawValue)"
-        }else{
-            reason=nil
-        }
-        guard let reason else{return}
-        status="FAIL: "+reason
-        Logger(subsystem:"com.zeostudio.VeilLinkNYC",category:"V8Native").error("V8_RUNTIME_FAILURE session=\(self.journal.session,privacy:.public) reason=\(reason,privacy:.public)")
-        persist()
-    }
     // Only the explicit recording session enables battery monitoring.
     private var previousBatteryMonitoring:Bool?
     func startDeviceRecording(){
@@ -1288,13 +1295,15 @@ private struct V8JSONDocument:FileDocument {
 struct NYCV8PreviewScreen: View {
     @State private var checkpoint=ProcessInfo.processInfo.arguments.contains("--nyc-v8-resume") ? NYCV8PreviewModel.savedCheckpoint():nil
     @State private var identity=UUID()
+    @State private var recoveryHandoff:V12CheckpointStore.RecoveryHandoff?=nil
     @State private var recovery=V12RecoveryBudget()
     var body:some View {
         if V15PrimarySurfaceReview.enabled {
             V15SurveyWalk()
         } else {
-            NYCV8SessionScreen(checkpoint:checkpoint,recovery:recovery){resume in
-                checkpoint=resume ? NYCV8PreviewModel.savedCheckpoint():nil
+            NYCV8SessionScreen(checkpoint:checkpoint,handoff:recoveryHandoff,recovery:recovery){resume,handoff in
+                recoveryHandoff=handoff
+                checkpoint=handoff?.record.state.observer ?? (resume ? NYCV8PreviewModel.savedCheckpoint():nil)
                 identity=UUID()
             }.id(identity)
         }
@@ -1331,7 +1340,7 @@ private struct V15SurveyWalk: View {
 
 private struct NYCV8SessionScreen: View {
     @StateObject private var model:NYCV8PreviewModel
-    let restart:(Bool)->Void
+    let restart:(Bool,V12CheckpointStore.RecoveryHandoff?)->Void
     let recovery:V12RecoveryBudget
     @State private var exporting=false
     @State private var document=V8JSONDocument()
@@ -1339,8 +1348,9 @@ private struct NYCV8SessionScreen: View {
     @State private var exportingPhoto=false
     @State private var photoDocument=V13PNGDocument()
     @State private var photoExportError:String?
-    init(checkpoint:V8ObserverCheckpoint?,recovery:V12RecoveryBudget,restart:@escaping(Bool)->Void){
-        _model=StateObject(wrappedValue:NYCV8PreviewModel(checkpoint:checkpoint))
+    init(checkpoint:V8ObserverCheckpoint?,handoff:V12CheckpointStore.RecoveryHandoff?,recovery:V12RecoveryBudget,
+         restart:@escaping(Bool,V12CheckpointStore.RecoveryHandoff?)->Void){
+        _model=StateObject(wrappedValue:NYCV8PreviewModel(checkpoint:checkpoint,handoff:handoff))
         self.restart=restart;self.recovery=recovery
     }
     @Environment(\.scenePhase) private var phase
@@ -2089,7 +2099,6 @@ private struct NYCV8SessionScreen: View {
             retail.refresh(eligible:retailEligible)
             if !paused{model.expireModeRequest(now:ProcessInfo.processInfo.systemUptime)}
             model.checkStartup(active:!paused)
-            model.checkRuntimeStalls(active:!paused)
             model.sampleDeviceRecording(active:!paused)
             model.sampleQAEvidence()
             model.expirePendingPhoto(now:ProcessInfo.processInfo.systemUptime)
@@ -2106,7 +2115,7 @@ private struct NYCV8SessionScreen: View {
             if V12RuntimeComposition.candidateEnabled,!paused,!model.retiring,
                (resumeRecovery || presentationRecovery),
                recovery.claim(active:true,eligible:(resumeRecovery || presentationRecovery),
-                              checkpoint:model.hasRecoveryCheckpoint(),headroom:UInt64(os_proc_available_memory())){
+                              checkpoint:model.hasRecoveryCheckpoint(epoch:model.journal.scope()),headroom:UInt64(os_proc_available_memory())){
                 resetInput(cancel:true)
                 let cause=presentationRecovery && !resumeRecovery ? "persistent presentation gap":"resume proof"
                 model.journal.record("scope","bounded automatic recovery attempt \(recovery.count) cause=\(cause)")
@@ -3615,10 +3624,11 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             self.retireForRestart(completion:completion)
         }
         model.resumeStartup={[weak self] in self?.publishPendingConfiguration()}
-        runtime.startHealth{[weak self] message in
+        runtime.startHealth{[weak self] fault in
             guard let self else{return}
+            let message=fault.domain.message
             self.logger.error("V8_RUNTIME_FAILURE session=\(self.model.journal.session,privacy:.public) reason=\(message,privacy:.public)")
-            self.report("FAIL: "+message)
+            self.report("FAIL: "+message,scope:fault.epoch)
             DispatchQueue.main.async{[weak model=self.model] in model?.persist()}
         }
     }

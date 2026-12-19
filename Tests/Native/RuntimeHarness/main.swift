@@ -1597,3 +1597,42 @@ do{
     precondition(j.consumeRecoveryProgress(now:4.1,requiresDisplay:false)==false)
     print("V15_RECOVERY_PROGRESS PASS exact scene advance, paired display receipt, duplicate rejection and lifecycle invalidation")
 }
+
+
+// Production health owner uses one atomic terminal decision, including the
+// exact journal epoch. A secondary caller cannot consume a second fault.
+do{
+    let j=V8RuntimeJournal()
+    j.transition(.streaming)
+    let epoch=j.scope()
+    precondition(j.expectSimulation(now:1))
+    let outstanding=j.beginGPUFrame(epoch:epoch,now:1)!
+    precondition(j.pollTerminalHealth(now:15.99)==nil)
+    let first=j.pollTerminalHealth(now:16)
+    precondition(first?.epoch==epoch && first?.domain == .gpu)
+    precondition(j.currentPhase() == .failed)
+    precondition(j.pollTerminalHealth(now:17)==nil)
+    precondition(!j.checkSimulationStall(now:17))
+    precondition(j.retirementStatus().gpuOutstanding==1)
+    precondition(!j.finishGPUFrame(outstanding,now:18))
+    precondition(j.retirementStatus().gpuOutstanding==0)
+    precondition(j.acceptsReport(epoch:epoch,terminal:true))
+    _=j.beginRetirement()
+    precondition(!j.acceptsReport(epoch:epoch,terminal:true))
+    precondition(j.pollTerminalHealth(now:19)==nil)
+    print("V15_TERMINAL_HEALTH_OWNER PASS atomic priority, single consumption, real receipt ownership and retired report rejection")
+}
+do{
+    let j=V8RuntimeJournal()
+    j.transition(.streaming)
+    let epoch=j.scope()
+    precondition(j.expectSimulation(now:1))
+    j.setSurfacePaused(true,now:2)
+    precondition(j.pollTerminalHealth(now:99)==nil)
+    j.setSurfacePaused(false,now:100)
+    precondition(j.pollTerminalHealth(now:100)==nil)
+    precondition(j.pollTerminalHealth(now:114.99)==nil)
+    let fault=j.pollTerminalHealth(now:115)
+    precondition(fault?.domain == .simulation && fault?.epoch==j.scope() && fault?.epoch != epoch)
+    print("V15_TERMINAL_HEALTH_LIFECYCLE PASS paused exclusion and fresh epoch grace")
+}

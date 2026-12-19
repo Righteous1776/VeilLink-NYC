@@ -143,20 +143,55 @@ final class V12CheckpointStore {
     /// unchanged on disk. Manual restore keeps the existing predecessor and
     /// older-slot fallback semantics.
     func exactRecoveryReadback(session:String,expected:V12CheckpointRecord?=nil)->V12CheckpointRecord?{
-        queue.sync{
-            let disk=loadInternal()
-            lock.lock()
-            let owner = active,readback = verified,idle = !draining && pending == nil && lastError == nil
-            lock.unlock()
-            guard owner==session,idle,let disk,readback==disk,disk.build==build,
-                  disk.session==session,disk.schema==3,
-                  let counterData=try? read("sequence.json",max:1024),
-                  let counter=try? JSONDecoder().decode(Counter.self,from:counterData),
-                  counter.sequence==disk.sequence,
-                  counter.checksum==Self.digest(Data(String(disk.sequence).utf8)) else{return nil}
-            if let expected,expected != disk{return nil}
-            return disk
+        queue.sync{exactRecoveryReadbackOnQueue(session:session,expected:expected)}
+    }
+    private func exactRecoveryReadbackOnQueue(session:String,expected:V12CheckpointRecord?)->V12CheckpointRecord?{
+        dispatchPrecondition(condition:.onQueue(queue))
+        guard let disk=loadInternal(),disk.build==build,disk.session==session,disk.schema==3,
+              let counterData=try? read("sequence.json",max:1024),
+              let counter=try? JSONDecoder().decode(Counter.self,from:counterData),
+              counter.sequence==disk.sequence,
+              counter.checksum==Self.digest(Data(String(disk.sequence).utf8)),
+              expected.map({$0==disk}) ?? true else{return nil}
+        // Check ownership after I/O, not before.
+        lock.lock();defer{lock.unlock()}
+        guard active==session,verified==disk,!draining,pending==nil,lastError==nil else{return nil}
+        return disk
+    }
+    /// A proof can only originate from this store's serial disk lane.
+    struct RecoveryProof {
+        fileprivate let store:ObjectIdentifier
+        fileprivate let record:V12CheckpointRecord
+    }
+    struct RecoveryHandoff {
+        let successor:String
+        let record:V12CheckpointRecord
+        fileprivate init(successor:String,record:V12CheckpointRecord){
+            self.successor=successor;self.record=record
         }
+    }
+    /// Completion runs on the disk lane. The caller decides whether a
+    /// lifecycle/memory check permits a main-thread handoff.
+    func prepareRecovery(session:String,expected:V12CheckpointRecord,
+                         completion:@escaping(RecoveryProof?)->Void){
+        queue.async{
+            let proof=self.exactRecoveryReadbackOnQueue(session:session,expected:expected).map{
+                RecoveryProof(store:ObjectIdentifier(self),record:$0)
+            }
+            completion(proof)
+        }
+    }
+    /// No disk read or queue wait. Atomically consume the exact proof,
+    /// retire old checkpoint admission and assign a fresh successor.
+    /// A later write, ownership change or failed drain invalidates it.
+    func transferRecovery(_ proof:RecoveryProof,successor:String)->RecoveryHandoff?{
+        lock.lock();defer{lock.unlock()}
+        let record=proof.record
+        guard proof.store==ObjectIdentifier(self),UUID(uuidString:successor) != nil,
+              successor != record.session,active==record.session,
+              verified==record,!draining,pending==nil,lastError==nil else{return nil}
+        active=successor
+        return .init(successor:successor,record:record)
     }
     // Explicit restore/inspection revalidates both slots, including any
     // changes since the last successful write.
