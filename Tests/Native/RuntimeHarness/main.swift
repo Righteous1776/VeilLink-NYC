@@ -1199,6 +1199,86 @@ do{
 print("V15 DIAGNOSTIC real segment persistence, stale snapshot rejection and bounded retention PASS")
 
 
+// Simulate both atomic copy interruption points and a fresh archive
+// process opening the same directory. No current-session write should
+// prune a valid segment-only historical session.
+do{
+    let fm=FileManager.default
+    let folder=fm.temporaryDirectory.appendingPathComponent("nyc-recover-"+UUID().uuidString)
+    try fm.createDirectory(at:folder,withIntermediateDirectories:true)
+    defer{try? fm.removeItem(at:folder)}
+    let j=V8RuntimeJournal()
+    j.transition(.streaming);j.record("metric","before interruption")
+    let first=j.diagnosticSnapshot()
+    let latest=folder.appendingPathComponent(j.session+".json")
+    let segment=folder.appendingPathComponent(j.session+"."+String(first.epoch)+".segment.json")
+    let encoder=JSONEncoder(),decoder=JSONDecoder()
+    try encoder.encode(first).write(to:segment,options:.atomic)
+    let next=V8RuntimeJournal()
+    // Even callers that have not run recovery yet must retain the orphan.
+    try V15DiagnosticSegments.write(next.diagnosticSnapshot(),folder:folder)
+    precondition(fm.fileExists(atPath:segment.path) && !fm.fileExists(atPath:latest.path))
+    let recovered=try V15DiagnosticSegments.recover(folder:folder,preserving:next.session)
+    precondition(recovered.rebuiltLatest==1 && recovered.corruptFiles==0 && recovered.sessions==2)
+    let projection=try decoder.decode(V8RuntimeJournal.Diagnostics.self,from:Data(contentsOf:latest))
+    precondition(projection.session==j.session && projection.epoch==first.epoch)
+    // Same epoch, newer event on disk: reconcile without dropping
+    // a richer frame summary held by the other atomic copy.
+    let dist=V8RuntimeJournal.FrameEvidenceRecord.Distribution(samples:1,p50MS:10,p95MS:10,p99MS:10,maximumMS:10,overBudget:0,over100MS:0)
+    var richer=first
+    let frames=V8RuntimeJournal.FrameEvidenceRecord(epoch:first.epoch,completed:1,invalidGPU:0,presented:1,invalidPresentation:0,cpu:dist,gpu:dist,presentation:dist,presentedFPS:nil)
+    richer.frameEvidence=frames
+    try encoder.encode(richer).write(to:latest,options:.atomic)
+    j.record("metric","same epoch newer event")
+    let newerEvent=j.diagnosticSnapshot()
+    try encoder.encode(newerEvent).write(to:segment,options:.atomic)
+    let merged=try V15DiagnosticSegments.recover(folder:folder,preserving:next.session)
+    precondition(merged.reconciledCopies==2)
+    let mergedLatest=try decoder.decode(V8RuntimeJournal.Diagnostics.self,from:Data(contentsOf:latest))
+    precondition(mergedLatest.frameEvidence==frames && V15DiagnosticSegments.sequence(mergedLatest)==V15DiagnosticSegments.sequence(newerEvent))
+    // Interruption after writing a newer segment, before updating latest.
+    j.setSurfacePaused(true,now:2);j.record("metric","after pause")
+    let newer=j.diagnosticSnapshot()
+    let newerSegment=folder.appendingPathComponent(j.session+"."+String(newer.epoch)+".segment.json")
+    try encoder.encode(newer).write(to:newerSegment,options:.atomic)
+    let resumed=try V15DiagnosticSegments.recover(folder:folder,preserving:next.session)
+    precondition(resumed.reconciledCopies==1)
+    let updated=try decoder.decode(V8RuntimeJournal.Diagnostics.self,from:Data(contentsOf:latest))
+    precondition(updated.epoch==newer.epoch && V15DiagnosticSegments.sequence(updated)==V15DiagnosticSegments.sequence(newer))
+    // Projection-only legacy/interrupted copy: rebuild a missing segment.
+    try fm.removeItem(at:newerSegment)
+    let rebuilt=try V15DiagnosticSegments.recover(folder:folder,preserving:next.session)
+    precondition(rebuilt.rebuiltSegments==1)
+    // Invalid bytes and identity mismatches are counted, retained as
+    // forensic evidence, never preferred over the valid alternate copy.
+    let corrupt=Data("truncated JSON".utf8)
+    try corrupt.write(to:latest,options:.atomic)
+    let bad=folder.appendingPathComponent(j.session+".999.segment.json")
+    try encoder.encode(next.diagnosticSnapshot()).write(to:bad)
+    let audited=try V15DiagnosticSegments.recover(folder:folder,preserving:next.session)
+    precondition(audited.corruptFiles==2 && audited.rebuiltLatest==0)
+    let preserved=try Data(contentsOf:latest)
+    precondition(preserved==corrupt && fm.fileExists(atPath:newerSegment.path))
+    let stable=try V15DiagnosticSegments.recover(folder:folder,preserving:next.session)
+    precondition(stable.rebuiltLatest==0 && stable.rebuiltSegments==0 && stable.reconciledCopies==0)
+    // Orphan sessions share the same quota, and unrelated files survive.
+    let other=folder.appendingPathComponent("unrelated.json")
+    try corrupt.write(to:other)
+    for i in 0..<6{
+        let orphan=V8RuntimeJournal(),value=orphan.diagnosticSnapshot()
+        let url=folder.appendingPathComponent(orphan.session+"."+String(value.epoch)+".segment.json")
+        try encoder.encode(value).write(to:url)
+        try fm.setAttributes([.modificationDate:Date(timeIntervalSince1970:Double(i+1))],ofItemAtPath:url.path)
+    }
+    let bounded=try V15DiagnosticSegments.recover(folder:folder,preserving:next.session)
+    precondition(bounded.sessions==5 && fm.fileExists(atPath:other.path))
+    let names=try fm.contentsOfDirectory(atPath:folder.path)
+    precondition(names.filter{$0.hasSuffix(".segment.json")}.count<=20)
+    precondition(names.filter{UUID(uuidString:URL(fileURLWithPath:$0).deletingPathExtension().lastPathComponent) != nil}.count<=5)
+}
+print("V15_DIAGNOSTIC_RESTART_RECOVERY PASS orphan=true interruptedProjection=true corruptPreserved=true retention=true")
+
+
 // Deferred startup owners cannot reserve memory or start a decoder
 // before the main publication gate. A cancelled unpublished owner remains
 // terminal even when another configuration is admitted later.

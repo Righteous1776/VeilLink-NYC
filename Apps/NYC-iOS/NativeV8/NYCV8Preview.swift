@@ -360,6 +360,7 @@ final class NYCV8PreviewModel: ObservableObject {
             let previous:V8RuntimeJournal.Snapshot?
             let diagnostics:V8RuntimeJournal.Diagnostics
             let diagnosticsStorageError:String?
+            let diagnosticsArchiveRecovery:V15DiagnosticSegments.RecoveryReport?
             let checkpointV3Error:String?
             let observer:V8ObserverCheckpoint?
             let performance:V8PerformanceWindow.Summary
@@ -382,7 +383,7 @@ final class NYCV8PreviewModel: ObservableObject {
             build:info["CFBundleVersion"] as? String ?? "unknown",commit:info["NYCBuildCommit"] as? String ?? "unrecorded",
             physicalMemory:ProcessInfo.processInfo.physicalMemory,maximumFramesPerSecond:UIScreen.main.maximumFramesPerSecond)
         let encoder=JSONEncoder();encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
-        return try encoder.encode(Export(schema:1,current:journal.snapshot(),previous:previous,diagnostics:journal.diagnosticSnapshot(),diagnosticsStorageError:V12DiagnosticArchive.shared.error(),checkpointV3Error:Self.v3.error(),observer:Self.savedCheckpoint(),performance:performance.snapshot(),frameEvidence:frameEvidence.snapshot(),cadence:frameGovernor.snapshot(),device:device,candidateRuntime:Self.candidateEnabled,deviceTrace:journal.deviceTrace.report()))
+        return try encoder.encode(Export(schema:1,current:journal.snapshot(),previous:previous,diagnostics:journal.diagnosticSnapshot(),diagnosticsStorageError:V12DiagnosticArchive.shared.error(),diagnosticsArchiveRecovery:V12DiagnosticArchive.shared.recovery(),checkpointV3Error:Self.v3.error(),observer:Self.savedCheckpoint(),performance:performance.snapshot(),frameEvidence:frameEvidence.snapshot(),cadence:frameGovernor.snapshot(),device:device,candidateRuntime:Self.candidateEnabled,deviceTrace:journal.deviceTrace.report()))
     }
     private let lock = NSLock()
     private var photoPending:UUID?

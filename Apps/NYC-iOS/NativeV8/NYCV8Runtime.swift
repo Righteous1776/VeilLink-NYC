@@ -1194,8 +1194,7 @@ enum V15DiagnosticSegments {
         return info.isRegularFile==true && info.isSymbolicLink != true
     }
     private static func read(_ url:URL)throws->Snapshot?{
-        let fm=FileManager.default
-        guard fm.fileExists(atPath:url.path) else{return nil}
+        guard pathExists(url) else{return nil}
         guard regular(url),let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size<=byteLimit else{
             throw CocoaError(.fileReadCorruptFile)
         }
@@ -1213,6 +1212,95 @@ enum V15DiagnosticSegments {
               UUID(uuidString:String(fields[0])) != nil,let epoch=UInt64(fields[1]) else{return nil}
         return .init(session:String(fields[0]),epoch:epoch)
     }
+    private static func store(_ value:Snapshot,to url:URL)throws{
+        let data=try JSONEncoder().encode(value)
+        guard data.count<=byteLimit else{throw CocoaError(.fileWriteOutOfSpace)}
+        try data.write(to:url,options:.atomic)
+    }
+    private static func pathExists(_ url:URL)->Bool{
+        FileManager.default.fileExists(atPath:url.path) ||
+            (try? FileManager.default.destinationOfSymbolicLink(atPath:url.path)) != nil
+    }
+    private static func restoreCopy(_ value:Snapshot,to url:URL,date:Date)throws{
+        try store(value,to:url)
+        // Repairing an old session must not make it appear to be the
+        // newest session and evict newer real recordings.
+        try FileManager.default.setAttributes([.modificationDate:date],ofItemAtPath:url.path)
+    }
+    private static func latestSession(_ url:URL)->String?{
+        let name=url.deletingPathExtension().lastPathComponent
+        return url.pathExtension=="json" && UUID(uuidString:name) != nil ? name:nil
+    }
+    private static func modified(_ url:URL)->Date{
+        (try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+    }
+    struct RecoveryReport:Codable,Equatable{
+        var sessions=0
+        var validFiles=0
+        var corruptFiles=0
+        var rebuiltLatest=0
+        var rebuiltSegments=0
+        var reconciledCopies=0
+    }
+    /// Run once on the archive worker before the new session is written.
+    /// A crash after the segment rename but before the latest projection
+    /// is not an empty session. An invalid file is never used as proof
+    /// or silently overwritten; the other valid copy remains readable.
+    static func recover(folder:URL,preserving:String)throws->RecoveryReport{
+        let fm=FileManager.default
+        var report=RecoveryReport()
+        guard fm.fileExists(atPath:folder.path) else{return report}
+        try prune(folder:folder,preserving:preserving)
+        let files=try fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:[.isRegularFileKey,.isSymbolicLinkKey])
+        var sessions=[String:[URL]]()
+        for url in files where regular(url){
+            if let id=parseSegment(url){sessions[id.session,default:[]].append(url)}
+            else if let session=latestSession(url){sessions[session,default:[]].append(url)}
+        }
+        report.sessions=sessions.count
+        for (session,urls) in sessions.sorted(by:{$0.key<$1.key}){
+            var epochs=[UInt64:Snapshot]()
+            var validLatest:Snapshot?
+            var validSegments=[UInt64:Snapshot]()
+            for url in urls.sorted(by:{$0.lastPathComponent<$1.lastPathComponent}){
+                do{
+                    guard let value=try read(url),value.session==session,
+                          parseSegment(url).map({$0.epoch==value.epoch}) ?? true
+                    else{throw CocoaError(.fileReadCorruptFile)}
+                    report.validFiles+=1
+                    if let id=parseSegment(url){validSegments[id.epoch]=value}
+                    else{validLatest=value}
+                    if let prior=epochs[value.epoch]{epochs[value.epoch]=merge(value,with:prior)}
+                    else{epochs[value.epoch]=value}
+                }catch{report.corruptFiles+=1}
+            }
+            guard let newest=epochs.keys.max(),let value=epochs[newest] else{continue}
+            let latest=folder.appendingPathComponent(session+".json")
+            let historicalDate=urls.map(modified).max() ?? .distantPast
+            if !pathExists(latest){
+                try restoreCopy(value,to:latest,date:historicalDate);report.rebuiltLatest+=1
+            }else if let old=validLatest,try differs(value,old){
+                try restoreCopy(value,to:latest,date:modified(latest));report.reconciledCopies+=1
+            }
+            // Recreate only an absent latest-epoch segment within the
+            // existing retention budget. Do not replace corrupt bytes.
+            for epoch in epochs.keys.sorted(by:>).prefix(segmentLimit){
+                guard let value=epochs[epoch] else{continue}
+                let segment=folder.appendingPathComponent(session+"."+String(epoch)+".segment.json")
+                if !pathExists(segment){
+                    try restoreCopy(value,to:segment,date:historicalDate);report.rebuiltSegments+=1
+                }else if let old=validSegments[epoch],try differs(value,old){
+                    try restoreCopy(value,to:segment,date:modified(segment));report.reconciledCopies+=1
+                }
+            }
+        }
+        try prune(folder:folder,preserving:preserving)
+        return report
+    }
+    private static func differs(_ a:Snapshot,_ b:Snapshot)throws->Bool{
+        let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
+        return try encoder.encode(a) != encoder.encode(b)
+    }
     static func write(_ snapshot:Snapshot,folder:URL)throws{
         let fm=FileManager.default
         guard UUID(uuidString:snapshot.session) != nil else{throw CocoaError(.fileWriteInvalidFileName)}
@@ -1221,11 +1309,6 @@ enum V15DiagnosticSegments {
         let segment=folder.appendingPathComponent(snapshot.session+"."+String(snapshot.epoch)+".segment.json")
         guard snapshot.frameEvidence.map({$0.epoch==snapshot.epoch}) ?? true,
               snapshot.presentationHealth.map({$0.epoch==snapshot.epoch && $0.valid}) ?? true else{throw CocoaError(.fileReadCorruptFile)}
-        func store(_ value:Snapshot,to url:URL)throws{
-            let data=try JSONEncoder().encode(value)
-            guard data.count<=byteLimit else{throw CocoaError(.fileWriteOutOfSpace)}
-            try data.write(to:url,options:.atomic)
-        }
         // Each file is atomic, not a two-file transaction. Reconcile
         // matching evidence from both copies on the next write.
         var retained=snapshot
@@ -1247,27 +1330,34 @@ enum V15DiagnosticSegments {
     static func prune(folder:URL,preserving:String)throws{
         let fm=FileManager.default
         let files=try fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:[.isRegularFileKey,.isSymbolicLinkKey,.contentModificationDateKey])
-        let latest=files.filter{url in
-            url.pathExtension=="json" && UUID(uuidString:url.deletingPathExtension().lastPathComponent) != nil && regular(url)
+        var latest=[String:URL]()
+        var segments=[String:[(UInt64,URL)]]()
+        for url in files where regular(url){
+            if let id=parseSegment(url){segments[id.session,default:[]].append((id.epoch,url))}
+            else if let session=latestSession(url){latest[session]=url}
         }
-        let sorted=latest.sorted{a,b in
-            let left=a.deletingPathExtension().lastPathComponent,right=b.deletingPathExtension().lastPathComponent
+        let sessions=Set(latest.keys).union(segments.keys)
+        // Use the projection timestamp when present, otherwise the
+        // newest surviving segment. Orphan sessions count toward the
+        // same five-session cap rather than being deleted as unknown.
+        let dates:[String:Date]=Dictionary(uniqueKeysWithValues:sessions.map{session in
+            (session,latest[session].map(modified) ??
+                segments[session]?.map{modified($0.1)}.max() ?? .distantPast)
+        })
+        let sorted=sessions.sorted{left,right in
             if left==preserving{return right != preserving}
             if right==preserving{return false}
-            let x=(try? a.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            let y=(try? b.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let x=dates[left] ?? .distantPast,y=dates[right] ?? .distantPast
             return x==y ? left<right:x>y
         }
-        let retained=Set(sorted.prefix(sessionLimit).map{$0.deletingPathExtension().lastPathComponent})
-        for url in sorted.dropFirst(sessionLimit){try fm.removeItem(at:url)}
-        var segments=[String:[(UInt64,URL)]]()
-        for url in files{
-            guard let id=parseSegment(url),regular(url) else{continue}
-            if !retained.contains(id.session){try fm.removeItem(at:url)}
-            else{segments[id.session,default:[]].append((id.epoch,url))}
-        }
-        for group in segments.values{
-            for (_,url) in group.sorted(by:{$0.0>$1.0}).dropFirst(segmentLimit){try fm.removeItem(at:url)}
+        let retained=Set(sorted.prefix(sessionLimit))
+        for (session,url) in latest where !retained.contains(session){try fm.removeItem(at:url)}
+        for (session,group) in segments{
+            let ordered=group.sorted{$0.0>$1.0}
+            let expired=retained.contains(session) ? Array(ordered.dropFirst(segmentLimit)) : ordered
+            for (_,url) in expired{
+                try fm.removeItem(at:url)
+            }
         }
     }
 }
@@ -1277,6 +1367,8 @@ final class V12DiagnosticArchive {
     private let queue=DispatchQueue(label:"nyc.native.diagnostics",qos:.utility)
     private var pending:[V8RuntimeJournal.Diagnostics]=[]
     private var scheduled=false
+    private var initialRecoveryPending=true
+    private var recoveryReport:V15DiagnosticSegments.RecoveryReport?
     private let folder:URL
     private init(){
         folder=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("NYC-Native-Diagnostics",isDirectory:true)
@@ -1293,6 +1385,15 @@ final class V12DiagnosticArchive {
             lock.lock()
             guard !pending.isEmpty else{scheduled=false;lock.unlock();return}
             let next=pending.removeFirst();lock.unlock()
+            if initialRecoveryPending{
+                initialRecoveryPending=false
+                do{
+                    let report=try V15DiagnosticSegments.recover(folder:folder,preserving:next.session)
+                    lock.lock();recoveryReport=report;lock.unlock()
+                }catch{
+                    lock.lock();storageError=String(("Archive recovery: "+error.localizedDescription).prefix(200));lock.unlock()
+                }
+            }
             do{try V15DiagnosticSegments.write(next,folder:folder)}
             catch{
                 lock.lock();storageError=String(error.localizedDescription.prefix(200));lock.unlock()
@@ -1301,6 +1402,7 @@ final class V12DiagnosticArchive {
     }
     private var storageError:String?
     func error()->String?{lock.lock();defer{lock.unlock()};return storageError}
+    func recovery()->V15DiagnosticSegments.RecoveryReport?{lock.lock();defer{lock.unlock()};return recoveryReport}
 }
 
 /// Session-wide accounting of observed resource ownership. GPU leases refer
