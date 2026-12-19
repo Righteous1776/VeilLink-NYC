@@ -47,6 +47,7 @@ final class NYCV8PreviewModel: ObservableObject {
             self.status="Verifying exact recovery checkpoint…"
             // A stalled disk must not block the main thread or admit a late
             // restart. The outstanding worker keeps its actual queue ownership.
+            let verificationDeadline=ProcessInfo.processInfo.systemUptime+15
             DispatchQueue.main.asyncAfter(deadline:.now()+15){[weak self] in
                 guard let self,self.pendingRecovery==attempt else{return}
                 self.pendingRecovery=nil
@@ -61,10 +62,11 @@ final class NYCV8PreviewModel: ObservableObject {
                     let activeOK=UIApplication.shared.applicationState == .active
                     let memoryOK=UInt64(os_proc_available_memory()) >= 768*1024*1024
                     let ownerOK=UserDefaults.standard.string(forKey:Self.ownerKey)==self.journal.session
-                    guard activeOK,memoryOK,ownerOK,self.journal.retirementStatus().drained,
+                    let inTime=ProcessInfo.processInfo.systemUptime<verificationDeadline
+                    guard inTime,activeOK,memoryOK,ownerOK,self.journal.retirementStatus().drained,
                           let proof,let handoff=Self.v3.transferRecovery(proof,successor:UUID().uuidString) else{
                         self.status="FAIL: automatic recovery admission refused; relaunch app"
-                        self.journal.record("scope","recovery admission refused after drain active=\(activeOK) memory=\(memoryOK) owner=\(ownerOK) diskProof=\(proof != nil)")
+                        self.journal.record("scope","recovery admission refused after drain active=\(activeOK) memory=\(memoryOK) owner=\(ownerOK) deadline=\(inTime) diskProof=\(proof != nil)")
                         self.persist()
                         return
                     }

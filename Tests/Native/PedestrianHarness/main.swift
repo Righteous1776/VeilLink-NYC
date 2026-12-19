@@ -166,6 +166,49 @@ do{
     print("V15_RECEDING_CROSSING_LEASE PASS rearActor=true entryFull=true immutableState=true")
     check(sim.restore(initial),"multiple conflict restore")
     check(sim.recoverCompletedCrossings(available:{_ in false},curbClear:{_,_ in true},renew:{_ in fatalError("partial renewal")})==0 && sim.capture()==initial,"second unresolved route prevents partial commit")
+    // Neither strict endpoint correction nor isolated full-corridor
+    // renewal resolves both conflicts. The combined proposal must be
+    // accepted as one transaction before publishing any actor changes.
+    check(sim.restore(initial),"mixed recovery setup")
+    var proposals=[[V12PedestrianSimulation.CrossingSegment]]()
+    let mixed=sim.recoverMixedCrossings(available:{_ in false},
+        curbClear:{x,z in x==10 && z==0},renew:{segments in
+            proposals.append(segments)
+            return segments.count==1 && segments[0].ax==42.5 && segments[0].bx==50
+        })
+    let combined=sim.capture()
+    check(mixed.accepted && mixed.corrected==1 && mixed.shortened,"mixed endpoint and suffix accepted")
+    check(proposals.count==2 && proposals[0].count==1 && proposals[0][0].ax==40,"full corridor tried before suffix")
+    check(combined.people[0].route==2 && combined.people[0].s==0 &&
+          combined.people[1]==other && combined.tick==initial.tick && combined.nextID==initial.nextID,
+          "mixed correction keeps other actor and clock unchanged")
+    check(zip(sim.poses,oldPos).allSatisfy{$0.0.id==$0.1.id && $0.0.x==$0.1.x && $0.0.z==$0.1.z},
+          "mixed recovery never relocates actors")
+    check(sim.restore(initial),"mixed failure setup")
+    proposals.removeAll()
+    let rejected=sim.recoverMixedCrossings(available:{_ in false},
+        curbClear:{x,_ in x==10},renew:{segments in proposals.append(segments);return false})
+    check(!rejected.accepted && rejected.corrected==0 && !rejected.shortened &&
+          sim.capture()==initial && proposals.count==3,"all rejected transactions preserve initial state")
+    check(sim.restore(initial),"pure suffix fallback setup")
+    let suffixOnly=sim.recoverMixedCrossings(available:{_ in false},
+        curbClear:{x,_ in x==10},renew:{segments in
+            segments.count==2 && segments[0].ax==9.5 && segments[1].ax==42.5
+        })
+    check(suffixOnly.accepted && suffixOnly.corrected==0 && suffixOnly.shortened &&
+          sim.capture()==initial,"pure suffix alternative keeps actors unchanged")
+    check(sim.restore(initial),"occupied endpoint setup")
+    let occupied=sim.recoverMixedCrossings(available:{_ in false},curbClear:{_,_ in false},
+        renew:{segments in segments.count==2 && segments[0].ax==9.5 && segments[1].ax==42.5})
+    check(occupied.accepted && occupied.corrected==0 && sim.capture()==initial,
+          "occupied curb is not transferred even when suffix recovery succeeds")
+    check(sim.restore(entryState),"new entrant mixed setup")
+    let entryProtected=sim.recoverMixedCrossings(available:{_ in false},curbClear:{_,_ in false},
+        renew:{segments in segments.count==2 && segments[0].ax==0 && segments[1].ax==42.5})
+    check(entryProtected.accepted && entryProtected.corrected==0 && entryProtected.shortened &&
+          sim.capture()==entryState,"new entrant retains full corridor during mixed recovery")
+    print("V15_MIXED_CROSSING_RECOVERY PASS atomic=true exactPosition=true occupiedCurb=true entryFull=true")
+
 }
 print("V15_COMPLETED_CROSSING_RECOVERY PASS exact_exit=true same_identity=true rollback=true valid_lease_retained=true")
 

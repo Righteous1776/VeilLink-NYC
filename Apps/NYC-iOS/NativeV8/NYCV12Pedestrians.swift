@@ -362,9 +362,10 @@ final class V12PedestrianSimulation {
     /// unchanged 2.8 m expansion. No route ownership or actor pose changes.
     /// Full crossing entry continues through the original signal/native
     /// admission, so a new actor can never inherit a shortened reservation.
-    var remainingCrossingSegments:[CrossingSegment]{
+    var remainingCrossingSegments:[CrossingSegment]{remainingCrossingSegments(for:people)}
+    private func remainingCrossingSegments(for population:[Person])->[CrossingSegment]{
         var earliest=[Int:Double]()
-        for person in people where routes[person.route].crossing{
+        for person in population where routes[person.route].crossing{
             earliest[person.route]=min(earliest[person.route] ?? person.s,person.s)
         }
         return earliest.keys.sorted().map{index in
@@ -398,66 +399,133 @@ final class V12PedestrianSimulation {
         renew:([V12PedestrianRoute])->Bool,
         allowEntryRollback:Bool=false
     )->Int{
+        guard let plan=endpointProposal(available:available,curbClear:curbClear,
+                                         allowEntryRollback:allowEntryRollback,strict:true),
+              plan.corrected>0,renew(crossingRoutes(for:plan.people)) else{return 0}
+        publishCrossingCorrection(plan.people,count:plan.corrected)
+        return plan.corrected
+    }
+    private func crossingRoutes(for population:[Person])->[V12PedestrianRoute]{
+        Set(population.map(\.route)).sorted().compactMap{routes[$0].crossing ? routes[$0]:nil}
+    }
+    private func publishCrossingCorrection(_ population:[Person],count:Int){
+        guard count>0 else{return}
+        people=population
+        poseCache=people.map{pose($0)}
+        transitions+=count
+    }
+    private func endpointProposal(available:(V12PedestrianRoute)->Bool,
+                                  curbClear:(Double,Double)->Bool,
+                                  allowEntryRollback:Bool,strict:Bool)->(people:[Person],corrected:Int)?{
         let active=Set(people.map(\.route)).sorted().filter{routes[$0].crossing}
         let blocked=Set(active.filter{!available(routes[$0])})
-        guard !blocked.isEmpty else{return 0}
         let positions=people.map{pose($0)}
         var proposed=people
         var corrected=0
         for i in people.indices where blocked.contains(people[i].route){
-            var p=people[i]
-            let r=routes[p.route]
-            // Reject even tiny relocation, mid-crossing actors, occupied
-            // curb positions and other nearby pedestrians. Source route
-            // links, not spatial proximity alone, authorize a transfer.
-            let atExit=p.s==r.length && positions[i].x==r.bx && positions[i].z==r.bz
-            let atEntry=allowEntryRollback && p.s==0 && positions[i].x==r.ax && positions[i].z==r.az
-            guard atExit || atEntry else{return 0}
-            let x=positions[i].x,z=positions[i].z
-            guard curbClear(x,z),
-                  !positions.contains(where:{$0.id != p.id && hypot($0.x-x,$0.z-z)<0.65})
-            else{return 0}
-            if atExit{
-                let links=r.links.sorted().filter{
-                    let n=routes[$0]
-                    return n.spawnable && !n.crossing && n.ax==r.bx && n.az==r.bz
-                }
-                guard let first=links.first else{return 0}
-                let planned=p.itinerary.flatMap{$0.path.count>1 ? $0.path[1]:nil}
-                let next=planned.flatMap{links.contains($0) ? $0:nil} ?? first
-                p.route=next;p.s=0;p.visits &+= 1
-                if var plan=p.itinerary{
-                    if plan.path.count>1 && plan.path[1]==next{plan.path.removeFirst()}
-                    else{plan.path=[];plan.dwell=0;plan.retry=tick}
-                    p.itinerary=plan
-                }
-            }else{
-                // The existing spawnable-route spatial index includes
-                // endpoints. Require an exact directed incoming link,
-                // and verify the actual computed endpoint before publish.
-                let incoming=(cells[Self.cell(x,z)] ?? []).filter{index in
-                    let n=routes[index]
-                    return n.spawnable && !n.crossing && n.bx==x && n.bz==z &&
-                        n.links.contains(p.route)
-                }.sorted()
-                guard let predecessor=incoming.first else{return 0}
-                p.route=predecessor;p.s=routes[predecessor].length
-                // This is a rollback before any crossing displacement,
-                // not a new visit or a rewind of accumulated distance.
-                if var plan=p.itinerary{
-                    plan.path=[];plan.dwell=0;plan.retry=tick;p.itinerary=plan
-                }
+            // An unresolved actor stays exactly where it is. Legacy
+            // strict callers still reject the entire endpoint proposal.
+            guard let p=correctedEndpoint(at:i,positions:positions,
+                curbClear:curbClear,allowEntryRollback:allowEntryRollback) else{
+                if strict{return nil}
+                continue
             }
-            p.speed=0;p.deferred=0
-            let correctedPose=pose(p)
-            guard correctedPose.x==x,correctedPose.z==z else{return 0}
             proposed[i]=p;corrected+=1
         }
-        guard corrected>0 else{return 0}
-        let remaining=Set(proposed.map(\.route)).sorted().compactMap{routes[$0].crossing ? routes[$0]:nil}
-        guard renew(remaining) else{return 0}
-        people=proposed;poseCache=people.map{pose($0)};transitions+=corrected
-        return corrected
+        return (proposed,corrected)
+    }
+    private func correctedEndpoint(at i:Int,positions:[V12PedestrianPose],
+                                   curbClear:(Double,Double)->Bool,
+                                   allowEntryRollback:Bool)->Person?{
+        let position=positions[i]
+        var p=people[i]
+        let r=routes[p.route]
+        // Reject even tiny relocation, mid-crossing actors, occupied
+        // curb positions and other nearby pedestrians. Source route
+        // links, not spatial proximity alone, authorize a transfer.
+        let atExit=p.s==r.length && position.x==r.bx && position.z==r.bz
+        let atEntry=allowEntryRollback && p.s==0 && position.x==r.ax && position.z==r.az
+        guard atExit || atEntry else{return nil}
+        let x=position.x,z=position.z
+        guard curbClear(x,z),
+              !positions.contains(where:{$0.id != p.id && hypot($0.x-x,$0.z-z)<0.65})
+        else{return nil}
+        if atExit{
+            let links=r.links.sorted().filter{
+                let n=routes[$0]
+                return n.spawnable && !n.crossing && n.ax==r.bx && n.az==r.bz
+            }
+            guard let first=links.first else{return nil}
+            let planned=p.itinerary.flatMap{$0.path.count>1 ? $0.path[1]:nil}
+            let next=planned.flatMap{links.contains($0) ? $0:nil} ?? first
+            p.route=next;p.s=0;p.visits &+= 1
+            if var plan=p.itinerary{
+                if plan.path.count>1 && plan.path[1]==next{plan.path.removeFirst()}
+                else{plan.path=[];plan.dwell=0;plan.retry=tick}
+                p.itinerary=plan
+            }
+        }else{
+            // The existing spawnable-route spatial index includes
+            // endpoints. Require an exact directed incoming link,
+            // and verify the actual computed endpoint before publish.
+            let incoming=(cells[Self.cell(x,z)] ?? []).filter{index in
+                let n=routes[index]
+                return n.spawnable && !n.crossing && n.bx==x && n.bz==z &&
+                    n.links.contains(p.route)
+            }.sorted()
+            guard let predecessor=incoming.first else{return nil}
+            p.route=predecessor;p.s=routes[predecessor].length
+            // This is a rollback before any crossing displacement,
+            // not a new visit or a rewind of accumulated distance.
+            if var plan=p.itinerary{
+                plan.path=[];plan.dwell=0;plan.retry=tick;p.itinerary=plan
+            }
+        }
+        p.speed=0;p.deferred=0
+        let correctedPose=pose(p)
+        guard correctedPose.x==x,correctedPose.z==z else{return nil}
+
+        return p
+    }
+    struct CrossingRecovery:Equatable{
+        let accepted:Bool
+        let corrected:Int
+        let shortened:Bool
+    }
+    /// The full renewal has already failed. Combine independently safe
+    /// zero-displacement endpoint corrections with the remaining corridor
+    /// of every still-crossing actor in one native replacement transaction.
+    /// Mid-crossing and occupied-curb actors are never relocated or erased;
+    /// their current route remains protected by its full or suffix lease.
+    /// Every failed native replacement must retain its old complete set.
+    func recoverMixedCrossings(available:(V12PedestrianRoute)->Bool,
+                               curbClear:(Double,Double)->Bool,
+                               renew:([CrossingSegment])->Bool)->CrossingRecovery{
+        let failed=CrossingRecovery(accepted:false,corrected:0,shortened:false)
+        let originalFull=crossingRoutes(for:people).map{CrossingSegment($0)}
+        let originalRemaining=remainingCrossingSegments
+        guard let plan=endpointProposal(available:available,curbClear:curbClear,
+                                         allowEntryRollback:true,strict:false) else{return failed}
+        let full=crossingRoutes(for:plan.people).map{CrossingSegment($0)}
+        let suffix=remainingCrossingSegments(for:plan.people)
+        // Preserve the complete corridor whenever endpoint correction
+        // alone is sufficient. Only release a proven traversed prefix.
+        if plan.corrected>0,renew(full){
+            publishCrossingCorrection(plan.people,count:plan.corrected)
+            return .init(accepted:true,corrected:plan.corrected,shortened:false)
+        }
+        if suffix != full,renew(suffix){
+            publishCrossingCorrection(plan.people,count:plan.corrected)
+            return .init(accepted:true,corrected:plan.corrected,shortened:true)
+        }
+        // If the combined proposal failed, a pure suffix recovery may
+        // still be possible. Do not submit duplicate corridor sets.
+        if plan.corrected>0,originalRemaining != originalFull,
+           originalRemaining != full,originalRemaining != suffix,
+           renew(originalRemaining){
+            return .init(accepted:true,corrected:0,shortened:true)
+        }
+        return failed
     }
     static let capacity=96
     init(rows:[[Double]],landUse:V13PopulationLandUse?=nil) throws {

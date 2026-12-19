@@ -621,25 +621,14 @@ final class V12ActorSimulation {
                 }
                 crossingsAccepted=renew(assets.pedestrians?.activeCrossingRoutes ?? [])
                 if !crossingsAccepted,let pedestrians=assets.pedestrians{
-                    let corrected=pedestrians.recoverCompletedCrossings(
+                    let recovery=pedestrians.recoverMixedCrossings(
                         available:{r in nyc_traffic_crossing_available(assets.traffic,r.ax,r.az,r.bx,r.bz) != 0},
                         curbClear:{x,z in nyc_traffic_curb_clear(assets.traffic,x,z) != 0},
-                        renew:renew,allowEntryRollback:true)
-                    if corrected>0{
-                        completedCrossingRecoveries &+= UInt64(corrected)
+                        renew:renewSegments)
+                    if recovery.accepted{
+                        completedCrossingRecoveries &+= UInt64(recovery.corrected)
+                        if recovery.shortened{remainingCrossingRecoveries &+= 1}
                         crossingsAccepted=true
-                    }else{
-                        // An occupied segment behind every crossing actor
-                        // need not block the remaining route. Renew the
-                        // still-required corridor transaction atomically;
-                        // native rejection preserves the previous set and
-                        // the original fail-closed tick behavior.
-                        let full=pedestrians.activeCrossingRoutes.map{V12PedestrianSimulation.CrossingSegment($0)}
-                        let remaining=pedestrians.remainingCrossingSegments
-                        if remaining != full,renewSegments(remaining){
-                            remainingCrossingRecoveries &+= 1
-                            crossingsAccepted=true
-                        }
                     }
                 }
             }
