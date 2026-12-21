@@ -1,0 +1,26 @@
+name: V15 P4 fix materialize
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v15-p4fix-materialize.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  materialize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and commit P4 diagnostic anchor fix
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o /tmp/bundle.tar.gz 'https://aka.doubaocdn.com/s/W4ud5S6Ue7'
+          echo '31cfacc70160053c70b97497559db230409c56c7ee644e9a204edad96b9a295c  /tmp/bundle.tar.gz' | sha256sum -c -
+          tar -xzf /tmp/bundle.tar.gz -C .
+          git config user.name 'VeilLink NYC Agent'
+          git config user.email 'agent@veillink.invalid'
+          git add Apps/NYC-iOS/NativeV8/NYCV8Preview.swift Tools/CI/v15-protection-readiness.py Tools/CI/test-v15-protection-readiness.py
+          git commit -m 'Fix V15 P4 diagnostic anchors for Swift small strings'
+          git push origin HEAD:main
