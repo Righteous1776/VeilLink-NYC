@@ -1279,6 +1279,58 @@ do{
 print("V15_DIAGNOSTIC_RESTART_RECOVERY PASS orphan=true interruptedProjection=true corruptPreserved=true retention=true")
 
 
+
+do{
+    let fm=FileManager.default
+    let folder=fm.temporaryDirectory.appendingPathComponent("nyc-history-export-"+UUID().uuidString)
+    try fm.createDirectory(at:folder,withIntermediateDirectories:true)
+    defer{try? fm.removeItem(at:folder)}
+    let current=V8RuntimeJournal(),old=V8RuntimeJournal()
+    old.record("metric","retained old recording")
+    let saved=old.diagnosticSnapshot()
+    try V15DiagnosticSegments.write(saved,folder:folder)
+    old.setSurfacePaused(true,now:3);old.record("metric","new epoch")
+    try V15DiagnosticSegments.write(old.diagnosticSnapshot(),folder:folder)
+    current.record("metric","current recording")
+    try V15DiagnosticSegments.write(current.diagnosticSnapshot(),folder:folder)
+    let before=try fm.contentsOfDirectory(atPath:folder.path).sorted()
+    let complete=V15DiagnosticSegments.exportRetained(folder:folder,currentSession:current.session)
+    precondition(complete.complete && complete.recognizedFiles==5 && complete.copies.count==5)
+    precondition(complete.copies.first?.session==current.session)
+    precondition(complete.copies.contains{$0.session==old.session && $0.epoch==saved.epoch && $0.kind=="segment"})
+    precondition(complete.copies.allSatisfy{$0.session==$0.snapshot.session && $0.sequence==V15DiagnosticSegments.sequence($0.snapshot)})
+    let bytes=try JSONEncoder().encode(complete)
+    let object=try JSONSerialization.jsonObject(with:bytes) as? [String:Any]
+    precondition(object?["complete"] as? Bool == true)
+    let limited=V15DiagnosticSegments.exportRetained(folder:folder,currentSession:current.session,payloadLimit:0)
+    precondition(!limited.complete && limited.copies.isEmpty && limited.omittedByByteLimit==5 && limited.inspectedFiles==5)
+    let after=try fm.contentsOfDirectory(atPath:folder.path).sorted()
+    precondition(before==after)
+    // Corrupt the latest projection and add a recognized symbolic link.
+    // Neither must conceal the readable segment or modify archive bytes.
+    let bad=folder.appendingPathComponent(old.session+".json")
+    let corrupt=Data("invalid archive".utf8)
+    try corrupt.write(to:bad)
+    let link=folder.appendingPathComponent(UUID().uuidString+".json")
+    try fm.createSymbolicLink(at:link,withDestinationURL:bad)
+    let unrelated=folder.appendingPathComponent("unrelated.json")
+    try corrupt.write(to:unrelated)
+    let partial=V15DiagnosticSegments.exportRetained(folder:folder,currentSession:current.session)
+    precondition(!partial.complete && partial.recognizedFiles==6 && partial.issues.count==2 && partial.copies.count==4)
+    precondition(partial.copies.contains{$0.session==old.session && $0.kind=="segment"})
+    let preserved=try Data(contentsOf:bad)
+    precondition(preserved==corrupt)
+    for _ in 0..<30{
+        let invalid=folder.appendingPathComponent(UUID().uuidString+".json")
+        try corrupt.write(to:invalid)
+    }
+    let bounded=V15DiagnosticSegments.exportRetained(folder:folder,currentSession:current.session)
+    precondition(bounded.recognizedFiles==36 && bounded.inspectedFiles==25 && bounded.omittedByFileLimit==11 && !bounded.complete)
+    let missing=V15DiagnosticSegments.exportRetained(folder:folder.appendingPathComponent("missing"),currentSession:current.session)
+    precondition(missing.complete && missing.recognizedFiles==0)
+}
+print("V15_DIAGNOSTIC_HISTORY_EXPORT PASS retained=true bounded=true corruptReported=true readOnly=true")
+
 // Deferred startup owners cannot reserve memory or start a decoder
 // before the main publication gate. A cancelled unpublished owner remains
 // terminal even when another configuration is admitted later.

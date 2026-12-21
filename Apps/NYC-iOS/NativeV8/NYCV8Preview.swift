@@ -353,7 +353,7 @@ final class NYCV8PreviewModel: ObservableObject {
         let value="session=\(journal.session) epoch=\(snapshot.epoch) proof=\(proof ? 1:0) checkpoint=\(saved != nil ? 1:0) checkpointRoom=\(checkpointRoom) checkpointFrame=\(checkpointFrame) checkpointX=\(checkpointX) checkpointZ=\(checkpointZ) checkpointView=\(checkpointView) checkpointHeading=\(checkpointHeading) restored=\(restored ? 1:0) store=\(storeStatus) freeze=\(freeze) proofEpoch=\(proofEpoch) phase=\(journal.currentPhase().rawValue)"
         if qaEvidence != value{qaEvidence=value}
     }
-    func exportData() throws -> Data {
+    func exportData(completion:@escaping(Result<Data,Error>)->Void) {
         struct Export:Encodable {
             let schema:Int
             let current:V8RuntimeJournal.Snapshot
@@ -361,6 +361,7 @@ final class NYCV8PreviewModel: ObservableObject {
             let diagnostics:V8RuntimeJournal.Diagnostics
             let diagnosticsStorageError:String?
             let diagnosticsArchiveRecovery:V15DiagnosticSegments.RecoveryReport?
+            var diagnosticsArchive:V15DiagnosticSegments.ExportReport?=nil
             let checkpointV3Error:String?
             let observer:V8ObserverCheckpoint?
             let performance:V8PerformanceWindow.Summary
@@ -382,8 +383,17 @@ final class NYCV8PreviewModel: ObservableObject {
             bundleID:Bundle.main.bundleIdentifier ?? "unknown",version:info["CFBundleShortVersionString"] as? String ?? "unknown",
             build:info["CFBundleVersion"] as? String ?? "unknown",commit:info["NYCBuildCommit"] as? String ?? "unrecorded",
             physicalMemory:ProcessInfo.processInfo.physicalMemory,maximumFramesPerSecond:UIScreen.main.maximumFramesPerSecond)
-        let encoder=JSONEncoder();encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
-        return try encoder.encode(Export(schema:1,current:journal.snapshot(),previous:previous,diagnostics:journal.diagnosticSnapshot(),diagnosticsStorageError:V12DiagnosticArchive.shared.error(),diagnosticsArchiveRecovery:V12DiagnosticArchive.shared.recovery(),checkpointV3Error:Self.v3.error(),observer:Self.savedCheckpoint(),performance:performance.snapshot(),frameEvidence:frameEvidence.snapshot(),cadence:frameGovernor.snapshot(),device:device,candidateRuntime:Self.candidateEnabled,deviceTrace:journal.deviceTrace.report()))
+        let base=Export(schema:1,current:journal.snapshot(),previous:previous,diagnostics:attachFrameEvidence(frameEvidence.snapshot(),to:journal.diagnosticSnapshot()),diagnosticsStorageError:V12DiagnosticArchive.shared.error(),diagnosticsArchiveRecovery:V12DiagnosticArchive.shared.recovery(),checkpointV3Error:Self.v3.error(),observer:Self.savedCheckpoint(),performance:performance.snapshot(),frameEvidence:frameEvidence.snapshot(),cadence:frameGovernor.snapshot(),device:device,candidateRuntime:Self.candidateEnabled,deviceTrace:journal.deviceTrace.report())
+        // Capture live/UI values on the caller, then read and encode on the
+        // archive worker. The old schema-1 fields remain available.
+        V12DiagnosticArchive.shared.exportRetained(currentSession:journal.session){archive in
+            var value=base;value.diagnosticsArchive=archive
+            let result=Result<Data,Error>{
+                let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
+                return try encoder.encode(value)
+            }
+            DispatchQueue.main.async{completion(result)}
+        }
     }
     private let lock = NSLock()
     private var photoPending:UUID?
@@ -1346,6 +1356,22 @@ private struct NYCV8SessionScreen: View {
     let restart:(Bool,V12CheckpointStore.RecoveryHandoff?)->Void
     let recovery:V12RecoveryBudget
     @State private var exporting=false
+    @State private var exportRequest:UUID?
+    private var exportPreparing:Bool{exportRequest != nil}
+    private func beginBlackboxExport(){
+        guard !exportPreparing,!exporting,!exportingPhoto,!model.retiring else{return}
+        let token=UUID();exportRequest=token
+        resetInput(cancel:true)
+        model.exportData{result in
+            guard exportRequest==token else{return}
+            exportRequest=nil
+            guard !model.retiring else{return}
+            switch result{
+            case .success(let data):document=V8JSONDocument(data:data);exporting=true
+            case .failure(let error):model.status="FAIL: export "+error.localizedDescription
+            }
+        }
+    }
     @State private var document=V8JSONDocument()
     @State private var photoMode=false
     @State private var exportingPhoto=false
@@ -1375,7 +1401,7 @@ private struct NYCV8SessionScreen: View {
     private var retailModalEligible:Bool{
         V12RuntimeComposition.candidateEnabled && phase == .active && !model.retiring &&
         !photoMode && !environmentOpen && !settingsOpen && !mapOpen && !cityPlayOpen &&
-        !exporting && !exportingPhoto && walking && model.requestedMode==nil &&
+        !exportPreparing && !exporting && !exportingPhoto && walking && model.requestedMode==nil &&
         model.indoorRoom == .cafe && !model.passengerView.aboard && model.inputSnapshot().legacyControlsAllowed
     }
     private var mode: V10MobilityMode { model.activeMode }
@@ -1418,7 +1444,7 @@ private struct NYCV8SessionScreen: View {
         return model.fixedVehicleControlsCurrent(now:ProcessInfo.processInfo.systemUptime) &&
             phase == .active && !paused && !model.retiring && !settingsOpen && !mapOpen &&
             !cityPlayOpen && !photoMode && !environmentOpen && !rideWheel.open &&
-            !exporting && !exportingPhoto
+            !exportPreparing && !exporting && !exportingPhoto
     }
     private func releaseFixedTouch(){
         if let owner=fixedTouch.owner{
@@ -1710,10 +1736,10 @@ private struct NYCV8SessionScreen: View {
             if rideWheel.open && !wheelController{closeRideWheel()}
         }
     }
-    private var paused:Bool {phase != .active || mapOpen || settingsOpen || cityPlayOpen || retailOpen || exporting || exportingPhoto}
+    private var paused:Bool {phase != .active || mapOpen || settingsOpen || cityPlayOpen || retailOpen || exportPreparing || exporting || exportingPhoto}
     private var transitDomainBlocked:Bool {
         phase != .active || model.indoorRoom != nil || model.retiring ||
-        settingsOpen || cityPlayOpen || retailOpen || exporting || exportingPhoto
+        settingsOpen || cityPlayOpen || retailOpen || exportPreparing || exporting || exportingPhoto
     }
     var body:some View {
         GeometryReader{geometry in
@@ -2022,7 +2048,7 @@ private struct NYCV8SessionScreen: View {
             if value{
                 cityPlay.clearFeedback();model.discardActivityCue()
                 if !mapOpen || phase != .active || settingsOpen || cityPlayOpen ||
-                    retailOpen || exporting || exportingPhoto{map.invalidateTransit()}
+                    retailOpen || exportPreparing || exporting || exportingPhoto{map.invalidateTransit()}
             }
         }
         .onChange(of:photoMode){value in if value{cityPlay.clearFeedback();model.discardActivityCue()}}
@@ -2071,7 +2097,7 @@ private struct NYCV8SessionScreen: View {
         .onChange(of:retailOpen){open in
             if !open{
                 resetInput(cancel:true)
-                model.journal.setSurfacePaused(phase != .active || settingsOpen || mapOpen || cityPlayOpen || exporting || exportingPhoto)
+                model.journal.setSurfacePaused(phase != .active || settingsOpen || mapOpen || cityPlayOpen || exportPreparing || exporting || exportingPhoto)
             }
         }
         .onChange(of:model.qualifiedTransit){sample in
@@ -2127,7 +2153,7 @@ private struct NYCV8SessionScreen: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in model.requestTrim()}
-        .onDisappear{map.invalidateTransit();retail.invalidate(dropCart:true);resetInput(cancel:true);model.detachNovaEvents();model.restoreNovaLight();stopControllerMotion();model.stopControllerTest();model.stopDeviceRecording();model.lifecycle(active:false)}
+        .onDisappear{exportRequest=nil;map.invalidateTransit();retail.invalidate(dropCart:true);resetInput(cancel:true);model.detachNovaEvents();model.restoreNovaLight();stopControllerMotion();model.stopControllerTest();model.stopDeviceRecording();model.lifecycle(active:false)}
         .overlay {
             if mapOpen {
                 V10FullMap(map:map,pose:model.mapPose,controllerCommand:controllerMapCommand,
@@ -2179,6 +2205,13 @@ private struct NYCV8SessionScreen: View {
             do{try await Task.sleep(nanoseconds:8_000_000_000)}catch{return}
             guard !Task.isCancelled else{return}
             model.dismissMobilityMessage(message)
+        }
+        .overlay{
+            if exportPreparing{
+                ProgressView("Preparing Blackbox…").padding(16)
+                    .background(.regularMaterial,in:RoundedRectangle(cornerRadius:12))
+                    .accessibilityIdentifier("nyc.blackbox.preparing")
+            }
         }
         .fileExporter(isPresented:$exporting,document:document,contentType:.json,defaultFilename:"NYC-blackbox"){result in if case .failure(let error)=result{model.status="Export: "+error.localizedDescription}}
         .preferredColorScheme(.dark)
@@ -2476,11 +2509,11 @@ private struct NYCV8SessionScreen: View {
                         }.disabled(model.retiring)
                         settingsAction(model.deviceRecording ? "Stop & export device QA":"Start device QA recording",icon:"waveform.path.ecg"){
                             settingsOpen=false
-                            if model.deviceRecording{model.stopDeviceRecording();do{document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: QA export "+error.localizedDescription}}
+                            if model.deviceRecording{model.stopDeviceRecording();beginBlackboxExport()}
                             else{model.startDeviceRecording()}
                         }.accessibilityIdentifier("nyc.qa.record")
                         settingsAction("Export black box",icon:"square.and.arrow.up"){
-                            settingsOpen=false;do{document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: export "+error.localizedDescription}
+                            settingsOpen=false;beginBlackboxExport()
                         }
                          settingsAction(model.soundLabel,icon:"speaker.wave.2"){model.toggleSound()}
                         Picker(tr("Vehicle type"),selection:$paintVehicle){
@@ -2788,10 +2821,10 @@ private struct NYCV8SessionScreen: View {
             controllerRestartConfirm=nil;settingsOpen=false;resetInput(cancel:true);model.requestRestart(resume:item==28,perform:restart)
         case 30:
             settingsOpen=false
-            if model.deviceRecording{model.stopDeviceRecording();do{document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: QA export "+error.localizedDescription}}
+            if model.deviceRecording{model.stopDeviceRecording();beginBlackboxExport()}
             else{model.startDeviceRecording()}
         case 31:
-            settingsOpen=false;do{document=V8JSONDocument(data:try model.exportData());exporting=true}catch{model.status="FAIL: export "+error.localizedDescription}
+            settingsOpen=false;beginBlackboxExport()
         default:break
         }
     }
@@ -2896,7 +2929,7 @@ private struct NYCV8SessionScreen: View {
                 (.b,.back),(.x,.details),(.y,.walk),(.menu,.rail),(.options,.aerospace)] where held.contains(physical){
                 keys.insert(logical)
             }
-            let eligible=phase == .active && !cityRailPresented && !touchInputActive && !exporting && !exportingPhoto
+            let eligible=phase == .active && !cityRailPresented && !touchInputActive && !exportPreparing && !exporting && !exportingPhoto
             if let key=cityPadGate.poll(keys,neutral:held.isEmpty && raw.analogNeutral,eligible:eligible){
                 // Only the activity panel receives this edge. Never forward
                 // it to gameplay, navigation, settings or the rail lab.
@@ -2921,7 +2954,7 @@ private struct NYCV8SessionScreen: View {
             retail.poll(buttons,eligible:retailModalEligible && !touchInputActive)
             controllerEdges.reset();model.resetNovaEvents();controllerAnalogGate.reset();return
         }
-        let inputContext:V14PadContext=exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:model.requestedMode != nil || paused ? .blocked:.gameplay
+        let inputContext:V14PadContext=exportPreparing || exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:model.requestedMode != nil || paused ? .blocked:.gameplay
         if novaLastContext != inputContext{model.resetNovaEvents();controllerEdges.reset();model.resetNovaEvents();novaLastContext=inputContext}
         let tuning=novaScenes.apply(novaTuning,mode:mode,photo:inputContext == .photo)
         let calibrated=novaCalibrationActive ? novaCalibration.correct(raw):raw
@@ -2977,7 +3010,7 @@ private struct NYCV8SessionScreen: View {
         let neutral=held.isEmpty && input.analogNeutral
         if touchInputActive{if wheelController{closeRideWheel()};rideHold.reset();preferTouch();return}
         if neutral{controllerWakeArmed=true}
-        if !controllerModeActive && neutral{_ = controllerAnalogGate.admit(input,context:exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:paused || model.requestedMode != nil ? .blocked:.gameplay)}
+        if !controllerModeActive && neutral{_ = controllerAnalogGate.admit(input,context:exportPreparing || exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:paused || model.requestedMode != nil ? .blocked:.gameplay)}
         let holdEligible=inputContext == .gameplay && wheelEligible && !model.retiring && (!rideWheel.open || wheelController)
         let leftHeld=held.contains(.left)
         let hold=rideHold.poll(held:leftHeld,now:now,eligible:holdEligible)
@@ -3002,7 +3035,7 @@ private struct NYCV8SessionScreen: View {
             return
         }
         if wheelController{closeRideWheel();return}
-        let context:V14PadContext=exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:model.requestedMode != nil || paused ? .blocked:.gameplay
+        let context:V14PadContext=exportPreparing || exporting || exportingPhoto ? .blocked:mapOpen ? .map:settingsOpen ? .settings:environmentOpen ? .environment:photoMode ? .photo:model.requestedMode != nil || paused ? .blocked:.gameplay
         let indoorRouting=context == .gameplay && walking && model.pavilionMapState != nil &&
             !model.passengerView.aboard && indoorGuide.choices.count>1
         let directionKeys:V14PadButtons=[.left,.right]
@@ -3150,7 +3183,7 @@ private struct NYCV8SessionScreen: View {
     private func closeCityPlay(){
         resetInput(cancel:true);cityPlayOpen=false;cityRailPresented=false
         cityPadGate.reset()
-        model.journal.setSurfacePaused(phase != .active || settingsOpen || mapOpen || exporting || exportingPhoto)
+        model.journal.setSurfacePaused(phase != .active || settingsOpen || mapOpen || exportPreparing || exporting || exportingPhoto)
     }
     private func openMap(explorationWalk:Bool=false){
         if !mapOpen{
@@ -3171,7 +3204,7 @@ private struct NYCV8SessionScreen: View {
         withAnimation(V10HUDMotion.overlay(reduced)){mapOpen=false}
         // Explicit modal boundary even if SwiftUI coalesces representable
         // updates. Journal's idempotent method preserves freeze ownership.
-        model.journal.setSurfacePaused(phase != .active || settingsOpen || exporting || exportingPhoto)
+        model.journal.setSurfacePaused(phase != .active || settingsOpen || exportPreparing || exporting || exportingPhoto)
     }
     private func resetInput(cancel:Bool=false){
         releaseFixedTouch()

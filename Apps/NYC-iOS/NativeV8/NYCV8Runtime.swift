@@ -1301,6 +1301,122 @@ enum V15DiagnosticSegments {
         let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
         return try encoder.encode(a) != encoder.encode(b)
     }
+
+    /// Read-only export of retained on-disk copies. The current in-memory
+    /// journal is exported separately by the caller. Distinguish a retained
+    /// file inventory from complete lifetime recording coverage.
+    struct ExportCopy:Codable {
+        let session:String
+        let epoch:UInt64
+        let kind:String
+        let sequence:UInt64
+        let payloadBytes:Int
+        let snapshot:Snapshot
+    }
+    struct ExportIssue:Codable {
+        let session:String
+        let epoch:UInt64?
+        let kind:String
+        let reason:String
+    }
+    struct ExportReport:Encodable {
+        let schema=1
+        let scope="retained archive copies; not complete session history"
+        let payloadBudget:Int
+        let fileBudget:Int
+        var recognizedFiles=0
+        var inspectedFiles=0
+        var omittedByFileLimit=0
+        var omittedByByteLimit=0
+        var payloadBytes=0
+        var copies:[ExportCopy]=[]
+        var issues:[ExportIssue]=[]
+        var directoryError:String?
+        var complete:Bool{
+            directoryError==nil && omittedByFileLimit==0 && omittedByByteLimit==0 && issues.isEmpty &&
+                copies.count==recognizedFiles
+        }
+        enum CodingKeys:String,CodingKey {
+            case schema,scope,payloadBudget,fileBudget,recognizedFiles,inspectedFiles,omittedByFileLimit,
+                 omittedByByteLimit,payloadBytes,copies,issues,directoryError,complete
+        }
+        func encode(to encoder:Encoder)throws{
+            var c=encoder.container(keyedBy:CodingKeys.self)
+            try c.encode(schema,forKey:.schema);try c.encode(scope,forKey:.scope)
+            try c.encode(payloadBudget,forKey:.payloadBudget);try c.encode(fileBudget,forKey:.fileBudget)
+            try c.encode(recognizedFiles,forKey:.recognizedFiles);try c.encode(inspectedFiles,forKey:.inspectedFiles)
+            try c.encode(omittedByFileLimit,forKey:.omittedByFileLimit);try c.encode(omittedByByteLimit,forKey:.omittedByByteLimit)
+            try c.encode(payloadBytes,forKey:.payloadBytes);try c.encode(copies,forKey:.copies)
+            try c.encode(issues,forKey:.issues);try c.encodeIfPresent(directoryError,forKey:.directoryError)
+            try c.encode(complete,forKey:.complete)
+        }
+    }
+    static let exportPayloadLimit=8*1024*1024
+    static let exportFileLimit=sessionLimit*(segmentLimit+1)
+    /// Must run on the archive's serial worker. No pruning, repairing or
+    /// copying unknown directory contents as part of a user export.
+    static func exportRetained(folder:URL,currentSession:String,
+                               payloadLimit:Int=exportPayloadLimit)->ExportReport{
+        struct Candidate{
+            let url:URL
+            let session:String
+            let epoch:UInt64?
+            let kind:String
+            let date:Date
+        }
+        let limit=max(0,min(payloadLimit,exportPayloadLimit))
+        var report=ExportReport(payloadBudget:limit,fileBudget:exportFileLimit)
+        guard pathExists(folder) else{return report}
+        // A substituted directory must not redirect archive reads to an
+        // unrelated save location.
+        guard let info=try? folder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]),
+              info.isDirectory==true,info.isSymbolicLink != true else{
+            report.directoryError="invalid archive directory";return report
+        }
+        let files:[URL]
+        do{files=try FileManager.default.contentsOfDirectory(at:folder,
+              includingPropertiesForKeys:[.isRegularFileKey,.isSymbolicLinkKey,.contentModificationDateKey])}
+        catch{report.directoryError="archive directory unavailable";return report}
+        let candidates=files.compactMap{url -> Candidate? in
+            if let id=parseSegment(url){
+                return .init(url:url,session:id.session,epoch:id.epoch,kind:"segment",date:modified(url))
+            }
+            if let session=latestSession(url){
+                return .init(url:url,session:session,epoch:nil,kind:"latest",date:modified(url))
+            }
+            return nil
+        }.sorted{a,b in
+            if (a.session==currentSession) != (b.session==currentSession){return a.session==currentSession}
+            if a.date != b.date{return a.date>b.date}
+            return a.url.lastPathComponent<b.url.lastPathComponent
+        }
+        report.recognizedFiles=candidates.count
+        report.omittedByFileLimit=max(0,candidates.count-exportFileLimit)
+        let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
+        for candidate in candidates.prefix(exportFileLimit){
+            report.inspectedFiles+=1
+            do{
+                guard let value=try read(candidate.url),value.session==candidate.session,
+                      candidate.epoch.map({$0==value.epoch}) ?? true else{
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                let bytes=try encoder.encode(value).count
+                guard bytes<=limit-report.payloadBytes else{
+                    report.omittedByByteLimit+=1
+                    report.issues.append(.init(session:candidate.session,epoch:value.epoch,kind:candidate.kind,reason:"payload budget"))
+                    continue
+                }
+                report.payloadBytes+=bytes
+                report.copies.append(.init(session:value.session,epoch:value.epoch,kind:candidate.kind,
+                                           sequence:sequence(value),payloadBytes:bytes,snapshot:value))
+            }catch{
+                report.issues.append(.init(session:candidate.session,epoch:candidate.epoch,kind:candidate.kind,
+                                           reason:"invalid, unreadable or mismatched archive copy"))
+            }
+        }
+        return report
+    }
+
     static func write(_ snapshot:Snapshot,folder:URL)throws{
         let fm=FileManager.default
         guard UUID(uuidString:snapshot.session) != nil else{throw CocoaError(.fileWriteInvalidFileName)}
@@ -1403,6 +1519,10 @@ final class V12DiagnosticArchive {
     private var storageError:String?
     func error()->String?{lock.lock();defer{lock.unlock()};return storageError}
     func recovery()->V15DiagnosticSegments.RecoveryReport?{lock.lock();defer{lock.unlock()};return recoveryReport}
+    /// Serialize the read with recovery and writes; the completion executes on the worker.
+    func exportRetained(currentSession:String,completion:@escaping(V15DiagnosticSegments.ExportReport)->Void){
+        queue.async{completion(V15DiagnosticSegments.exportRetained(folder:self.folder,currentSession:currentSession))}
+    }
 }
 
 /// Session-wide accounting of observed resource ownership. GPU leases refer
