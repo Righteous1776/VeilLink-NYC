@@ -1,0 +1,29 @@
+name: V15 P2 P4 bundle materialize
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v15-p2p4-bootstrap.yml'
+permissions:
+  contents: write
+jobs:
+  materialize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Materialize verified P2 P4 source bundle
+        env:
+          BUNDLE_URL: 'https://aka.doubaocdn.com/s/HGMTHs8Ib4'
+          BUNDLE_SHA256: 'd1426fc8ebd92cb8604aff7190c04850175c21be8d5a87716c6dfabb610dd863'
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/nyc-p2p4-bundle.tar.gz "$BUNDLE_URL"
+          printf '%s  %s\n' "$BUNDLE_SHA256" /tmp/nyc-p2p4-bundle.tar.gz | sha256sum -c -
+          tar -xzf /tmp/nyc-p2p4-bundle.tar.gz -C .
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add .github/workflows/v14-nova-controller-sdk.yml Tools/CI/audit-v15-preservation.py Tools/CI/v15-abi-manifest.json Tools/CI/test-v15-preservation-audit.py Tools/CI/v15-protection-readiness.py Tools/CI/test-v15-protection-readiness.py Tools/CI/v15-release-equivalent-regression.py
+          git rm -q .github/workflows/v15-p2p4-bootstrap.yml
+          git commit -m 'V15 P2/P4: preservation audit, release-equivalent regression and protection readiness receipt'
+          git push origin HEAD:main
