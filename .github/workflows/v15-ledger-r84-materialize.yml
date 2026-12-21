@@ -1,0 +1,26 @@
+name: V15 Round 84 ledger materialize
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v15-ledger-r84-materialize.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  materialize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and commit Round 84 ledger
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o /tmp/bundle.tar.gz 'https://aka.doubaocdn.com/s/5QBP9kZR6a'
+          echo 'e2d0a5429680080421ee01446a39e9a4076624d6c182b3474c0ea099194fb03f  /tmp/bundle.tar.gz' | sha256sum -c -
+          tar -xzf /tmp/bundle.tar.gz -C .
+          git config user.name 'VeilLink NYC Agent'
+          git config user.email 'agent@veillink.invalid'
+          git add Docs/V15_BATCH04_UNIFIED_LEDGER.md
+          git commit -m 'Docs: record V15 Batch 04 Round 84 P2/P4 evidence'
+          git push origin HEAD:main
