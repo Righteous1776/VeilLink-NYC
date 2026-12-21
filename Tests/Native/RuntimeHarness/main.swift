@@ -1299,6 +1299,15 @@ do{
     precondition(complete.copies.first?.session==current.session)
     precondition(complete.copies.contains{$0.session==old.session && $0.epoch==saved.epoch && $0.kind=="segment"})
     precondition(complete.copies.allSatisfy{$0.session==$0.snapshot.session && $0.sequence==V15DiagnosticSegments.sequence($0.snapshot)})
+    precondition(V15DiagnosticSegments.sourceCRC32(Data("123456789".utf8))=="cbf43926")
+    precondition(V15DiagnosticSegments.sourceCRC32(Data())=="00000000")
+    for copy in complete.copies{
+        let name=copy.kind=="segment" ? copy.session+"."+String(copy.epoch)+".segment.json":copy.session+".json"
+        let source=try Data(contentsOf:folder.appendingPathComponent(name))
+        precondition(copy.sourceBytes==source.count && copy.sourceCRC32==V15DiagnosticSegments.sourceCRC32(source))
+        let coverage=copy.sequenceCoverage
+        precondition(coverage==V15DiagnosticSegments.SequenceCoverage.measure(copy.snapshot))
+    }
     let bytes=try JSONEncoder().encode(complete)
     let object=try JSONSerialization.jsonObject(with:bytes) as? [String:Any]
     precondition(object?["complete"] as? Bool == true)
@@ -1330,6 +1339,46 @@ do{
     precondition(missing.complete && missing.recognizedFiles==0)
 }
 print("V15_DIAGNOSTIC_HISTORY_EXPORT PASS retained=true bounded=true corruptReported=true readOnly=true")
+
+
+do{
+    // Reproduce a stale latest projection with a newer retained segment.
+    // Six historical sessions confront the five-session quota. Before
+    // pruning, the actual newest interrupted recording must survive.
+    let fm=FileManager.default,encoder=JSONEncoder()
+    let folder=fm.temporaryDirectory.appendingPathComponent("nyc-recency-"+UUID().uuidString)
+    try fm.createDirectory(at:folder,withIntermediateDirectories:true)
+    defer{try? fm.removeItem(at:folder)}
+    let interrupted=V8RuntimeJournal()
+    interrupted.record("metric","old projection")
+    let previous=interrupted.diagnosticSnapshot()
+    let projection=folder.appendingPathComponent(interrupted.session+".json")
+    try encoder.encode(previous).write(to:projection)
+    try fm.setAttributes([.modificationDate:Date(timeIntervalSince1970:1)],ofItemAtPath:projection.path)
+    interrupted.setSurfacePaused(true,now:3);interrupted.record("metric","newest segment")
+    let recent=interrupted.diagnosticSnapshot()
+    precondition(recent.epoch>previous.epoch)
+    let segment=folder.appendingPathComponent(interrupted.session+"."+String(recent.epoch)+".segment.json")
+    try encoder.encode(recent).write(to:segment)
+    try fm.setAttributes([.modificationDate:Date(timeIntervalSince1970:100)],ofItemAtPath:segment.path)
+    var otherFiles=[URL]()
+    for i in 0..<5{
+        let other=V8RuntimeJournal(),snapshot=other.diagnosticSnapshot()
+        let file=folder.appendingPathComponent(other.session+".json")
+        try encoder.encode(snapshot).write(to:file)
+        try fm.setAttributes([.modificationDate:Date(timeIntervalSince1970:Double(10+i))],ofItemAtPath:file.path)
+        otherFiles.append(file)
+    }
+    let recovery=try V15DiagnosticSegments.recover(folder:folder,preserving:UUID().uuidString)
+    precondition(recovery.sessions==5 && fm.fileExists(atPath:projection.path) && fm.fileExists(atPath:segment.path))
+    precondition(!fm.fileExists(atPath:otherFiles[0].path))
+    let repaired=try JSONDecoder().decode(V8RuntimeJournal.Diagnostics.self,from:Data(contentsOf:projection))
+    precondition(repaired.epoch==recent.epoch)
+    // Export diagnostics are measured without inventing missing events.
+    let coverage=V15DiagnosticSegments.SequenceCoverage.measure(repaired)
+    precondition(coverage.uniqueNumbered>0 && coverage.first != nil && coverage.last != nil)
+}
+print("V15_DIAGNOSTIC_INTERRUPTED_RECENCY PASS latestSegment=true checksumSource=true")
 
 // Deferred startup owners cannot reserve memory or start a decoder
 // before the main publication gate. A cancelled unpublished owner remains

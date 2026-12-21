@@ -1194,6 +1194,9 @@ enum V15DiagnosticSegments {
         return info.isRegularFile==true && info.isSymbolicLink != true
     }
     private static func read(_ url:URL)throws->Snapshot?{
+        try readWithBytes(url)?.snapshot
+    }
+    private static func readWithBytes(_ url:URL)throws->(snapshot:Snapshot,bytes:Data)?{
         guard pathExists(url) else{return nil}
         guard regular(url),let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size<=byteLimit else{
             throw CocoaError(.fileReadCorruptFile)
@@ -1203,7 +1206,7 @@ enum V15DiagnosticSegments {
         let snapshot=try JSONDecoder().decode(Snapshot.self,from:data)
         guard snapshot.frameEvidence.map({$0.epoch==snapshot.epoch}) ?? true,
               snapshot.presentationHealth.map({$0.epoch==snapshot.epoch && $0.valid}) ?? true else{throw CocoaError(.fileReadCorruptFile)}
-        return snapshot
+        return (snapshot,data)
     }
     private static func parseSegment(_ url:URL)->Identity?{
         let name=url.lastPathComponent
@@ -1311,7 +1314,45 @@ enum V15DiagnosticSegments {
         let kind:String
         let sequence:UInt64
         let payloadBytes:Int
+        let sourceBytes:Int
+        let sourceCRC32:String
+        let sequenceCoverage:SequenceCoverage
         let snapshot:Snapshot
+    }
+
+    /// CRC-32/ISO-HDLC of the exact source JSON bytes, not a security
+    /// signature or a digest of a later re-encoding of the snapshot.
+    private static let crcTable:[UInt32]=(0..<256).map{value in
+        var crc=UInt32(value)
+        for _ in 0..<8{crc=(crc&1)==1 ? (crc>>1)^0xEDB88320:crc>>1}
+        return crc
+    }
+    static func sourceCRC32(_ data:Data)->String{
+        var crc=UInt32.max
+        for byte in data{crc=(crc>>8)^crcTable[Int((crc^UInt32(byte))&255)]}
+        let hex=String(crc^UInt32.max,radix:16)
+        return String(repeating:"0",count:8-hex.count)+hex
+    }
+    struct SequenceCoverage:Codable,Equatable{
+        let first,last:UInt64?
+        let uniqueNumbered,unnumbered:Int
+        let interiorMissing:UInt64
+        let duplicateOccurrences:Int
+        /// Normal and critical rings share sequence IDs and firstFault may
+        /// duplicate a retained event. Count distinct IDs, never count the
+        /// duplicated first-fault projection as another event.
+        static func measure(_ value:Snapshot)->Self{
+            let events=value.normal+value.critical+(value.firstFault.map{[$0]} ?? [])
+            let numbers=events.compactMap(\.sequence)
+            let unique=Set(numbers)
+            let first=unique.min(),last=unique.max()
+            let missing:UInt64
+            if let first,let last{missing=last-first-UInt64(unique.count-1)}
+            else{missing=0}
+            return .init(first:first,last:last,uniqueNumbered:unique.count,
+                         unnumbered:events.count-numbers.count,interiorMissing:missing,
+                         duplicateOccurrences:numbers.count-unique.count)
+        }
     }
     struct ExportIssue:Codable {
         let session:String
@@ -1396,10 +1437,11 @@ enum V15DiagnosticSegments {
         for candidate in candidates.prefix(exportFileLimit){
             report.inspectedFiles+=1
             do{
-                guard let value=try read(candidate.url),value.session==candidate.session,
-                      candidate.epoch.map({$0==value.epoch}) ?? true else{
+                guard let source=try readWithBytes(candidate.url),source.snapshot.session==candidate.session,
+                      candidate.epoch.map({$0==source.snapshot.epoch}) ?? true else{
                     throw CocoaError(.fileReadCorruptFile)
                 }
+                let value=source.snapshot
                 let bytes=try encoder.encode(value).count
                 guard bytes<=limit-report.payloadBytes else{
                     report.omittedByByteLimit+=1
@@ -1408,7 +1450,8 @@ enum V15DiagnosticSegments {
                 }
                 report.payloadBytes+=bytes
                 report.copies.append(.init(session:value.session,epoch:value.epoch,kind:candidate.kind,
-                                           sequence:sequence(value),payloadBytes:bytes,snapshot:value))
+                                           sequence:sequence(value),payloadBytes:bytes,sourceBytes:source.bytes.count,
+                                           sourceCRC32:sourceCRC32(source.bytes),sequenceCoverage:.measure(value),snapshot:value))
             }catch{
                 report.issues.append(.init(session:candidate.session,epoch:candidate.epoch,kind:candidate.kind,
                                            reason:"invalid, unreadable or mismatched archive copy"))
@@ -1453,12 +1496,13 @@ enum V15DiagnosticSegments {
             else if let session=latestSession(url){latest[session]=url}
         }
         let sessions=Set(latest.keys).union(segments.keys)
-        // Use the projection timestamp when present, otherwise the
-        // newest surviving segment. Orphan sessions count toward the
-        // same five-session cap rather than being deleted as unknown.
+        // A stale projection can coexist with a newer segment after an
+        // interrupted write. Rank by the most recent surviving copy;
+        // otherwise prune can evict the freshest session before recovery.
         let dates:[String:Date]=Dictionary(uniqueKeysWithValues:sessions.map{session in
-            (session,latest[session].map(modified) ??
-                segments[session]?.map{modified($0.1)}.max() ?? .distantPast)
+            let latestDate=latest[session].map(modified) ?? .distantPast
+            let segmentDate=segments[session]?.map{modified($0.1)}.max() ?? .distantPast
+            return (session,max(latestDate,segmentDate))
         })
         let sorted=sessions.sorted{left,right in
             if left==preserving{return right != preserving}
