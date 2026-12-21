@@ -1,0 +1,54 @@
+name: V15 P2 P4 preservation and protection readiness (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/CI/audit-v15-preservation.py'
+      - 'Tools/CI/v15-abi-manifest.json'
+      - 'Tools/CI/test-v15-preservation-audit.py'
+      - 'Tools/CI/v15-protection-readiness.py'
+      - 'Tools/CI/test-v15-protection-readiness.py'
+      - 'Tools/CI/v15-release-equivalent-regression.py'
+      - 'Tools/CI/run-v15-apple-readiness.sh'
+      - 'Tools/CI/v15-release-settings.py'
+      - 'Tools/CI/v15-release-provenance.py'
+      - 'Tools/CI/v15-audit-app-evidence.py'
+      - 'Tools/CI/v15-static-resource-membership.py'
+      - 'Tools/CI/v15-release-inventory-join.py'
+      - 'Engine/Native/Interop/NYCNativeCore.h'
+      - 'Engine/Native/World/NYCNativeCore.cpp'
+      - 'Engine/Native/World/NYCTraffic.cpp'
+      - 'project.yml'
+      - '.github/workflows/v15-protection-readiness.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: v15-protection-readiness-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  readiness:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run V15 preservation regression and readiness evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash Tools/CI/run-v15-apple-readiness.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-protection-readiness-evidence
+          path: |
+            Build/ProtectionReadiness.json
+            Build/PreservationAudit.json
+            Build/ReleaseSettingsAudit.json
+            Build/ReleaseSettingsRaw.json
+            Build/ReleaseEquivalentRegression.json
+            Build/ReadinessLogs
+            Build/ActualAppEvidence
+            Build/StaticResourceEvidence.json
+          if-no-files-found: warn
+          retention-days: 30
