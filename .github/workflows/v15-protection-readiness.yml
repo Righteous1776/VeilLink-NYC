@@ -3,27 +3,19 @@ name: V15 S1 S4 package inventory prepack and P2 P4 readiness (no IPA)
 on:
   push:
     branches: [main]
+    # Broad path triggers: any Swift/C++/test/resource/CI acceptance input or
+    # workflow change must rerun the full readiness job. No actions/cache is
+    # configured here, so no stale compile/verification result can be reused.
     paths:
-      - 'Tools/CI/audit-v15-preservation.py'
-      - 'Tools/CI/v15-package-input-inventory.py'
-      - 'Tools/CI/test-v15-package-input-inventory.py'
-      - 'Tools/CI/v15-prepack-estimate.py'
-      - 'Tools/CI/test-v15-prepack-estimate.py'
-      - 'Tools/CI/v15-scenes-lock.json'
-      - 'Tools/CI/v15-abi-manifest.json'
-      - 'Tools/CI/test-v15-preservation-audit.py'
-      - 'Tools/CI/v15-protection-readiness.py'
-      - 'Tools/CI/test-v15-protection-readiness.py'
-      - 'Tools/CI/v15-release-equivalent-regression.py'
-      - 'Tools/CI/run-v15-apple-readiness.sh'
-      - 'Tools/CI/v15-release-settings.py'
-      - 'Tools/CI/v15-release-provenance.py'
-      - 'Tools/CI/v15-audit-app-evidence.py'
-      - 'Tools/CI/v15-static-resource-membership.py'
-      - 'Tools/CI/v15-release-inventory-join.py'
-      - 'Engine/Native/Interop/NYCNativeCore.h'
-      - 'Engine/Native/World/NYCNativeCore.cpp'
-      - 'Engine/Native/World/NYCTraffic.cpp'
+      - 'Apps/**'
+      - 'Engine/**'
+      - 'Tests/**'
+      - 'Assets/**'
+      - 'Tools/**'
+      - 'Scripts/**'
+      - 'Packages/**'
+      - 'Runtime/**'
+      - 'Config/**'
       - 'project.yml'
       - '.github/workflows/v15-protection-readiness.yml'
   workflow_dispatch:
@@ -55,6 +47,8 @@ jobs:
             Build/ReleaseSettingsAudit.json
             Build/ReleaseSettingsRaw.json
             Build/ReleaseEquivalentRegression.json
+            Build/ReleaseEquivalentRegression-outputs
+            Build/RoadRuntimeStaging.json
             Build/ReadinessLogs
             Build/ActualAppEvidence
             Build/StaticResourceEvidence.json
