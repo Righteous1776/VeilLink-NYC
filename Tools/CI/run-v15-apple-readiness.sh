@@ -98,6 +98,15 @@ python3 Tools/CI/v15-audit-app-evidence.py "$APP" --source-commit "$GITHUB_SHA" 
   --region-artifact-id 16841158186 --region-receipt-artifact-id 16841087524 \
   --output-dir Build/ActualAppEvidence
 
+python3 Tools/CI/test-v15-package-input-inventory.py 2>&1 | tee Build/ReadinessLogs/package-input-inventory-selftest.log
+python3 Tools/CI/test-v15-prepack-estimate.py 2>&1 | tee Build/ReadinessLogs/prepack-estimate-selftest.log
+python3 Tools/CI/v15-package-input-inventory.py --repo . --app "$APP" \
+  --app-evidence-dir Build/ActualAppEvidence --source-commit "$GITHUB_SHA" \
+  --output Build/PackageInputInventory.json | tee Build/ReadinessLogs/package-input-inventory.log
+python3 Tools/CI/v15-prepack-estimate.py --app-evidence-dir Build/ActualAppEvidence \
+  --source-commit "$GITHUB_SHA" --output Build/PrepackEstimate.json \
+  | tee Build/ReadinessLogs/prepack-estimate.log
+
 python3 Tools/CI/test-v15-preservation-audit.py | tee Build/ReadinessLogs/preservation-selftest.log
 python3 Tools/CI/test-v15-protection-readiness.py | tee Build/ReadinessLogs/readiness-selftest.log
 python3 Tools/CI/audit-v15-preservation.py . --source-commit "$GITHUB_SHA" \
