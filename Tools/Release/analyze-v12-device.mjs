@@ -62,6 +62,126 @@ function analyze(data, expectedSha) {
     return {epoch:d.epoch,firstFault:fault,presentationHealth:{registered:h.registered,successfulGPU:h.successfulGPU,observed:h.observed,rejected:h.rejected,evicted:h.evicted,cancelled:h.cancelled,pending:h.pending,episodes:h.episodes,recoveries:h.recoveries,gapActive:h.gapActive,completedSincePresentation:h.completedSincePresentation,callbackCoverage:h.registered?h.observed/h.registered:null,lastPresentedFrame:h.lastPresentedFrame??null,events:relevant},displayState:"unknown",physicalDeviceCertified:false};
   }
   const liveness=runtimeHealth(data.diagnostics);
+  // Historical diagnostic copies can span launches/builds and contain
+  // overlapping rings. Count immutable event identities, never sum the
+  // same snapshot's counters across latest/segment copies or across epochs.
+  function retainedArchive(a){
+    if(a==null)return null;
+    const uuid=x=>typeof x==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x);
+    const validKind=x=>x==="latest"||x==="segment";
+    assert(a.schema===1&&a.scope==="retained archive copies; not complete session history","invalid archive scope");
+    assert(["payloadBudget","fileBudget","recognizedFiles","inspectedFiles","omittedByFileLimit","omittedByByteLimit","payloadBytes"].every(k=>count(a[k])),"invalid archive counters");
+    assert(a.fileBudget===25&&a.payloadBudget<=8*1024*1024&&a.payloadBytes<=a.payloadBudget,"invalid archive budgets");
+    assert(Array.isArray(a.copies)&&Array.isArray(a.issues)&&a.inspectedFiles<=a.fileBudget&&a.inspectedFiles===a.copies.length+a.issues.length&&a.recognizedFiles===a.inspectedFiles+a.omittedByFileLimit,"archive inventory mismatch");
+    assert(a.omittedByFileLimit===Math.max(0,a.recognizedFiles-a.fileBudget),"archive file omission mismatch");
+    assert(a.directoryError==null||["invalid archive directory","archive directory unavailable"].includes(a.directoryError),"invalid archive directory error");
+    if(a.directoryError!=null)assert(a.recognizedFiles===0&&a.inspectedFiles===0,"archive directory error with inventory");
+    const complete=a.directoryError==null&&a.omittedByFileLimit===0&&a.omittedByByteLimit===0&&a.issues.length===0&&a.copies.length===a.recognizedFiles;
+    assert(a.complete===complete,"archive completeness mismatch");
+    const keys=new Set(),sessions=new Map();
+    const claim=(c)=>{
+      assert(uuid(c.session)&&validKind(c.kind)&&(c.kind==="latest"?(c.epoch==null||count(c.epoch)):count(c.epoch)),"invalid archive copy identity");
+      const key=c.session.toLowerCase()+":"+c.kind+":"+(c.kind==="latest"?"projection":c.epoch);
+      assert(!keys.has(key),"duplicate archive copy identity");keys.add(key);
+    };
+    let budgetIssues=0,payload=0;
+    for(const issue of a.issues){
+      claim(issue);
+      assert(["payload budget","invalid, unreadable or mismatched archive copy"].includes(issue.reason),"invalid archive issue");
+      if(issue.reason==="payload budget"){assert(count(issue.epoch),"invalid omitted payload identity");budgetIssues++;}
+    }
+    assert(a.omittedByByteLimit===budgetIssues,"archive byte omission mismatch");
+    for(const c of a.copies){
+      claim(c);
+      assert(count(c.epoch)&&count(c.sequence)&&count(c.payloadBytes)&&c.payloadBytes>0&&c.payloadBytes<=2*1024*1024,"invalid archive copy counters");
+      payload+=c.payloadBytes;
+      const d=c.snapshot;
+      assert(d?.session===c.session&&d.epoch===c.epoch,"archive snapshot identity mismatch");
+      assert(Array.isArray(d.normal)&&d.normal.length<=1024&&Array.isArray(d.critical)&&d.critical.length<=128,"invalid archive event rings");
+      assert(count(d.droppedNormal)&&count(d.droppedCritical)&&count(d.staleCallbacks),"invalid archive drop counters");
+      const health=runtimeHealth(d);
+      const key=c.session.toLowerCase();
+      const state=sessions.get(key)??{session:c.session,epochs:new Set(),copies:0,events:new Map(),unsequencedOccurrences:0,firstFault:null,firstFaultSequence:null,maxDroppedNormal:0,maxDroppedCritical:0,maxStaleCallbacks:0,epochHealth:new Map()};
+      state.copies++;state.epochs.add(c.epoch);
+      state.maxDroppedNormal=Math.max(state.maxDroppedNormal,d.droppedNormal);
+      state.maxDroppedCritical=Math.max(state.maxDroppedCritical,d.droppedCritical);
+      state.maxStaleCallbacks=Math.max(state.maxStaleCallbacks,d.staleCallbacks);
+      function include(e){
+        assert(typeof e?.kind==="string"&&e.kind.length<=40&&typeof e.detail==="string"&&e.detail.length<=320&&count(e.elapsedMS),"invalid archive event");
+        if(e.epoch!=null)assert(count(e.epoch)&&e.epoch<=d.epoch,"invalid archive event epoch");
+        if(e.sequence==null){state.unsequencedOccurrences++;return;}
+        assert(count(e.sequence)&&e.sequence>0,"invalid archive event sequence");
+        const value={kind:e.kind,detail:e.detail,elapsedMS:e.elapsedMS,epoch:e.epoch??null};
+        const previous=state.events.get(e.sequence);
+        assert(!previous||JSON.stringify(previous)===JSON.stringify(value),"conflicting archive event identity");
+        state.events.set(e.sequence,value);
+      }
+      for(const ring of [d.normal,d.critical]){
+        let last=0;
+        for(const e of ring){
+          include(e);
+          if(e.sequence!=null){assert(e.sequence>last,"nonmonotonic archive ring");last=e.sequence;}
+        }
+      }
+      if(d.firstFault!=null){
+        include(d.firstFault);
+        const seq=d.firstFault.sequence??null;
+        // The first fault is session-wide, including faults from an older epoch.
+        if(state.firstFault!=null)assert(JSON.stringify(state.firstFault)===JSON.stringify(health.firstFault)&&state.firstFaultSequence===seq,"conflicting archive first fault");
+        state.firstFault=health.firstFault;state.firstFaultSequence=seq;
+      }
+      const sequence=Math.max(d.normal.at(-1)?.sequence??0,d.critical.at(-1)?.sequence??0,d.firstFault?.sequence??0);
+      assert(sequence===c.sequence,"archive sequence mismatch");
+      // R80 adds exact source-byte CRC metadata and per-copy coverage.
+      // Raw source bytes are not embedded, so verify the shape only for CRC;
+      // independently recompute the coverage from the actual snapshot.
+      if(c.sourceCRC32!=null||c.sourceBytes!=null||c.sequenceCoverage!=null){
+        assert(typeof c.sourceCRC32==="string"&&/^[0-9a-f]{8}$/.test(c.sourceCRC32)&&count(c.sourceBytes)&&c.sourceBytes>0&&c.sourceBytes<=2*1024*1024,"invalid archive source metadata");
+        const events=[...d.normal,...d.critical,...(d.firstFault?[d.firstFault]:[])];
+        const numbers=events.flatMap(e=>e.sequence==null?[]:[e.sequence]);
+        const distinct=[...new Set(numbers)].sort((x,y)=>x-y);
+        const coverage=c.sequenceCoverage;
+        assert(coverage!=null&&(coverage.first??null)===(distinct[0]??null)&&(coverage.last??null)===(distinct.at(-1)??null)
+          &&coverage.uniqueNumbered===distinct.length&&coverage.unnumbered===events.length-numbers.length
+          &&coverage.duplicateOccurrences===numbers.length-distinct.length
+          &&coverage.interiorMissing===(distinct.length?distinct.at(-1)-distinct[0]+1-distinct.length:0),"archive per-copy sequence coverage mismatch");
+      }
+      // Keep only the latest presentation revision per epoch, not sums of
+      // cumulative counters or multiple projections of the same receipt.
+      if(d.presentationHealth!=null){
+        const prior=state.epochHealth.get(d.epoch);
+        // Ring members can roll out even when the presentation counters do
+        // not change. Their immutable union is already held in state.events.
+        const {events:ignoredEvents,...counters}=health.presentationHealth;
+        const revision={revision:d.presentationHealth.revision,...counters};
+        if(prior==null||revision.revision>prior.revision){
+          state.epochHealth.set(d.epoch,revision);
+        }else if(revision.revision===prior.revision){
+          assert(JSON.stringify(prior)===JSON.stringify(revision),"conflicting archive presentation revision");
+        }
+      }
+      sessions.set(key,state);
+    }
+    assert(payload===a.payloadBytes,"archive payload sum mismatch");
+    const rows=[...sessions.values()].sort((x,y)=>x.session.localeCompare(y.session)).map(state=>{
+      const sequences=[...state.events.keys()].sort((x,y)=>x-y);
+      let internalUncoveredSequences=0;
+      for(let i=1;i<sequences.length;i++)internalUncoveredSequences+=sequences[i]-sequences[i-1]-1;
+      return {session:state.session,copies:state.copies,epochs:[...state.epochs].sort((x,y)=>x-y),
+        distinctSequencedEvents:sequences.length,unsequencedOccurrences:state.unsequencedOccurrences,
+        firstObservedSequence:sequences[0]??null,lastObservedSequence:sequences.at(-1)??null,
+        internalUncoveredSequences,maxDroppedNormal:state.maxDroppedNormal,maxDroppedCritical:state.maxDroppedCritical,
+        maxStaleCallbacks:state.maxStaleCallbacks,firstFault:state.firstFault,
+        retainedPresentationEvents:sequences.filter(seq=>["presentationGap","presentationRecovered"].includes(state.events.get(seq).kind)).map(seq=>({sequence:seq,...state.events.get(seq)})),
+        presentationByEpoch:[...state.epochHealth.entries()].sort((x,y)=>x[0]-y[0]).map(([epoch,value])=>({epoch,...value}))};
+    });
+    return {scope:a.scope,completeRetainedInventory:complete,recognizedFiles:a.recognizedFiles,
+      validCopies:a.copies.length,invalidOrOmittedCopies:a.issues.length+a.omittedByFileLimit,
+      omittedByByteLimit:a.omittedByByteLimit,omittedByFileLimit:a.omittedByFileLimit,
+      declaredPayloadBytes:payload,sourceChecksumStatus:"reported only; original source bytes not included",directoryError:a.directoryError??null,issues:a.issues,
+      sessions:rows,buildAttribution:"unknown for historical copies",lifetimeCoverageCertified:false,physicalDeviceCertified:false};
+  }
+  const archive=retainedArchive(data.diagnosticsArchive);
   let prior=null,seconds=0,frames=0,tickSeconds=0,ticks=0,unmeasured=0,paused=0,epochChanges=0;
   const presentationTimeline=[];
   let windowIntervals=0,windowLong=0,windowMissed=0;
@@ -184,7 +304,7 @@ function analyze(data, expectedSha) {
   const cpu=hist(t.cpu),gpu=hist(t.gpu);assert(cpu.count>=cpuCount&&gpu.count>=gpuCount&&gpu.count<=cpu.count,"histogram count mismatch");
   const modePerformance=Object.fromEntries(modes.map(m=>[m,{seconds:modeSeconds[m],frames:modeFrames[m],weightedFPS:modeSeconds[m]>0?modeFrames[m]/modeSeconds[m]:null}]));
   const evidenceCoverage={activeSeconds:seconds,continuousIntervals,slowIntervalsBelow29FPS:slowIntervals,validGPUTimingFraction:cpu.count?gpu.count/cpu.count:null};
-  return {schema:1,runtimeHealth:liveness,acceptance,modePerformance,evidenceCoverage,perf10:perf.samples?perf:null,presentation,presentationTimeline,sourceSha:expectedSha,device:{model:data.device.model,systemVersion:data.device.systemVersion,physicalMemory:data.device.physicalMemory},runtime:data.candidateRuntime?"candidate":"legacy",sampleCount:t.samples.length,recording:t.recording,capacityReached:t.capacityReached,elapsedSeconds:prior?.elapsed??0,continuousSeconds:seconds,unmeasuredSeconds:unmeasured,inactiveEndpointSeconds:paused,epochChanges,completedFrames:frames,weightedFPS:seconds?frames/seconds:null,intervalFPS:{p05:percent(fps,.05),p50:percent(fps,.5),p95:percent(fps,.95)},cpu,gpu,simulation:{sampledSeconds:tickSeconds,ticks,observedTicksPerSecond:tickSeconds?ticks/tickSeconds:null},modeSeconds,observedTravelMeters:distances,memory,thermalSampleCounts:thermal,pressureSampleCounts:pressure,audio,manualReviewRequired:true,physicalDeviceCertified:false,releaseAllowed:false,limitations:["Trace is self-reported; device identity/signing and audio perception need independent verification.","FPS uses valid continuous intervals only; per-mode rates use matching endpoint modes, not exact transition timing. Below-29FPS intervals are diagnostic, not an automatic fail. GPU timing coverage uses valid histogram counts.","Histograms include partial intervals, upper 0.5ms buckets, 250ms overflow. Memory values overlap and must not be summed.","No automatic PASS for travel, fault recovery, full architecture matrix, AirPods or release.","PERF10 battery delta is a signed percentage-point proxy across continuous unplugged endpoints, not joules or watts. Thermal/target duration counts matching endpoints only; transitions and missing data remain unclassified. Presentation slots are estimates, not OS-confirmed dropped frames."]};
+  return {schema:1,runtimeHealth:liveness,retainedArchive:archive,acceptance,modePerformance,evidenceCoverage,perf10:perf.samples?perf:null,presentation,presentationTimeline,sourceSha:expectedSha,device:{model:data.device.model,systemVersion:data.device.systemVersion,physicalMemory:data.device.physicalMemory},runtime:data.candidateRuntime?"candidate":"legacy",sampleCount:t.samples.length,recording:t.recording,capacityReached:t.capacityReached,elapsedSeconds:prior?.elapsed??0,continuousSeconds:seconds,unmeasuredSeconds:unmeasured,inactiveEndpointSeconds:paused,epochChanges,completedFrames:frames,weightedFPS:seconds?frames/seconds:null,intervalFPS:{p05:percent(fps,.05),p50:percent(fps,.5),p95:percent(fps,.95)},cpu,gpu,simulation:{sampledSeconds:tickSeconds,ticks,observedTicksPerSecond:tickSeconds?ticks/tickSeconds:null},modeSeconds,observedTravelMeters:distances,memory,thermalSampleCounts:thermal,pressureSampleCounts:pressure,audio,manualReviewRequired:true,physicalDeviceCertified:false,releaseAllowed:false,limitations:["Trace is self-reported; device identity/signing and audio perception need independent verification.","FPS uses valid continuous intervals only; per-mode rates use matching endpoint modes, not exact transition timing. Below-29FPS intervals are diagnostic, not an automatic fail. GPU timing coverage uses valid histogram counts.","Histograms include partial intervals, upper 0.5ms buckets, 250ms overflow. Memory values overlap and must not be summed.","No automatic PASS for travel, fault recovery, full architecture matrix, AirPods or release.","PERF10 battery delta is a signed percentage-point proxy across continuous unplugged endpoints, not joules or watts. Thermal/target duration counts matching endpoints only; transitions and missing data remain unclassified. Presentation slots are estimates, not OS-confirmed dropped frames."]};
 }
 function selfTest(analyze){
   const sha="a".repeat(40),bins=Array(501).fill(0);bins[10]=30;
@@ -262,7 +382,50 @@ function selfTest(analyze){
     const bad=JSON.parse(JSON.stringify(liveness));mutate(bad);let rejected=false;
     try{analyze(bad,sha)}catch{rejected=true}if(!rejected)throw Error("invalid runtime health accepted");
   }
-  return "Device QA analyzer self-test PASS: legacy and PERF10, weighted FPS, gaps, tick rate, histograms, resource, battery, presentation coverage, runtime liveness and malformed evidence.";
+  const archived=JSON.parse(JSON.stringify(liveness));
+  const sid="12345678-1234-4234-8234-123456789abc",other="87654321-4321-4321-8321-cba987654321";
+  const snapshot={...archived.diagnostics,session:sid,droppedNormal:9,droppedCritical:3,staleCallbacks:2,
+    normal:[{kind:"metric",detail:"prior metric",sequence:32,epoch:1,elapsedMS:21000}]};
+  const copy={session:sid,epoch:2,kind:"segment",sequence:35,payloadBytes:512,snapshot};
+  archived.diagnosticsArchive={schema:1,scope:"retained archive copies; not complete session history",
+    payloadBudget:8388608,fileBudget:25,recognizedFiles:4,inspectedFiles:4,omittedByFileLimit:0,omittedByByteLimit:1,
+    payloadBytes:1024,copies:[copy,{...copy,kind:"latest"}],
+    issues:[{session:other,epoch:1,kind:"segment",reason:"payload budget"},{session:other,kind:"latest",reason:"invalid, unreadable or mismatched archive copy"}],complete:false};
+  const history=analyze(archived,sha).retainedArchive;
+  if(history.validCopies!==2||history.invalidOrOmittedCopies!==2||history.completeRetainedInventory||history.sessions.length!==1||
+    history.sessions[0].distinctSequencedEvents!==4||history.sessions[0].internalUncoveredSequences!==2||
+    history.sessions[0].presentationByEpoch.length!==1||history.sessions[0].maxDroppedNormal!==9||
+    history.sessions[0].firstFault.domain!=="gpu-completion"||history.lifetimeCoverageCertified||history.physicalDeviceCertified)throw Error("archive union mismatch");
+  if(analyze(fixture,sha).retainedArchive!==null)throw Error("legacy archive compatibility");
+  const rolled=JSON.parse(JSON.stringify(archived));
+  rolled.diagnosticsArchive.copies[1].snapshot.critical=[];
+  rolled.diagnosticsArchive.copies[1].sequence=32;
+  const rolledResult=analyze(rolled,sha).retainedArchive.sessions[0];
+  if(rolledResult.distinctSequencedEvents!==4||rolledResult.retainedPresentationEvents.length!==2||rolledResult.presentationByEpoch.length!==1)throw Error("archive ring rollover mismatch");
+
+  const crcArchive=JSON.parse(JSON.stringify(archived));
+  Object.assign(crcArchive.diagnosticsArchive.copies[0],{sourceCRC32:"cbf43926",sourceBytes:512,
+    sequenceCoverage:{first:30,last:35,uniqueNumbered:4,unnumbered:0,duplicateOccurrences:0,interiorMissing:2}});
+  if(!analyze(crcArchive,sha).retainedArchive.sourceChecksumStatus.includes("reported only"))throw Error("archive checksum provenance mismatch");
+  for(const mutate of [x=>x.sourceCRC32="wrong",x=>x.sourceBytes=0,x=>x.sequenceCoverage.interiorMissing=0,x=>x.sequenceCoverage.uniqueNumbered=5,x=>delete x.sequenceCoverage]){
+    const bad=JSON.parse(JSON.stringify(crcArchive));mutate(bad.diagnosticsArchive.copies[0]);let rejected=false;
+    try{analyze(bad,sha)}catch{rejected=true}if(!rejected)throw Error("malformed archive checksum or coverage accepted");
+  }
+  const completeArchive=JSON.parse(JSON.stringify(archived));
+  Object.assign(completeArchive.diagnosticsArchive,{recognizedFiles:2,inspectedFiles:2,omittedByByteLimit:0,issues:[],complete:true});
+  if(!analyze(completeArchive,sha).retainedArchive.completeRetainedInventory)throw Error("complete retained inventory not recognized");
+  for(const mutate of [
+    x=>x.complete=true,x=>x.payloadBytes++,x=>x.recognizedFiles++,x=>x.omittedByByteLimit=0,
+    x=>x.copies[0].sequence=36,x=>x.copies[0].snapshot.session=other,x=>x.copies[0].epoch=3,
+    x=>x.copies[1].kind="segment",x=>x.copies[1].snapshot.normal[0].detail="conflicting event",
+    x=>x.copies[0].snapshot.normal[0].epoch=3,x=>x.copies[0].snapshot.droppedCritical=-1,
+    x=>x.copies[0].snapshot.critical.reverse(),x=>x.issues[0].reason="unknown",
+    x=>x.copies[0].snapshot.firstFault.sequence=39,x=>x.copies[0].payloadBytes=2097153
+  ]){
+    const bad=JSON.parse(JSON.stringify(archived));mutate(bad.diagnosticsArchive);let rejected=false;
+    try{analyze(bad,sha)}catch{rejected=true}if(!rejected)throw Error("malformed archive accepted");
+  }
+  return "Device QA analyzer self-test PASS: legacy and PERF10, weighted FPS, gaps, tick rate, histograms, resource, battery, presentation coverage, runtime liveness, retained archive deduplication and malformed evidence.";
 }
 if(process.argv[2]==='--self-test'){console.log(selfTest(analyze));}else{
  const [file,sha]=process.argv.slice(2);if(!file||!sha)throw Error('Usage: node analyze-v12-device.mjs blackbox.json exact-build-sha');if(statSync(file).size>64*1024*1024)throw Error('input exceeds 64 MiB');console.log(JSON.stringify(analyze(JSON.parse(readFileSync(file,'utf8')),sha),null,2));
