@@ -893,3 +893,50 @@ do{
     check(walk.capture().people.first?.route==1,"cleared endpoint transfer resumes")
     print("V15_PEDESTRIAN_TRANSFER_GUARD PASS actualEndpoint=true playerClearance=true")
 }
+
+do{
+    // All six road-family slots and all three other parked ride slots
+    // can coexist with a walking player. No valid slot may be ignored.
+    check(V13PedestrianObstacle.parkedCapacity==9,"parked inventory contract")
+    let initial=V12PedestrianCheckpoint(people:[
+        .init(id:1,route:0,s:10,speed:0,distance:0,visits:0,deferred:0)
+    ],nextID:2,tick:0)
+    let rows:[[Double]]=[[0,0,100,0,1,1],[100,0,0,0,1,0]]
+    let radii:[Double]=[2.35,2.44,2.55,2.35,2.75,3.0,0.8,1.2,6.5]
+    for slot in radii.indices{
+        let walker=try V12PedestrianSimulation(rows:rows)
+        check(walker.restore(initial),"full parked inventory fixture")
+        let obstacles=radii.enumerated().map{index,radius in
+            V13PedestrianObstacle(x:index==slot ? 25:Double(100+index*20),z:index==slot ? 0:50,radius:radius)
+        }
+        let boundary=25-radii[slot]-0.55
+        for _ in 0..<200{
+            walker.advance(x:0,z:0,dt:0.1,target:0,parkedObstacles:obstacles)
+            check(walker.poses[0].x<=boundary+1e-8,"every parked slot blocks movement")
+        }
+        check(walker.poses[0].x>boundary-0.12 && walker.poses[0].speed==0,"walk approaches and holds")
+        var remaining=obstacles
+        remaining.remove(at:slot)
+        for _ in 0..<150{walker.advance(x:0,z:0,dt:0.1,target:0,parkedObstacles:remaining)}
+        check(walker.poses[0].x>25 && walker.poses[0].id==1,"release preserves identity")
+    }
+    // Both ends lie outside the footprint, but the interior of the
+    // 0.108 m displacement intersects it; endpoint tests alone fail.
+    let graze=V13PedestrianObstacle(x:10.054,z:0.899,radius:0.35)
+    check(!graze.contains(10,0) && !graze.contains(10.108,0),"clear endpoints fixture")
+    check(graze.approaches(10.108,0,fromX:10,fromZ:0),"grazing chord detected")
+    check(!graze.approaches(10.108,0.899-1.0,fromX:10,fromZ:0.899-1.0),"clear chord")
+    let overlap=V13PedestrianObstacle(x:0,z:0,radius:0.35)
+    check(overlap.approaches(0.1,0.5,fromX:-0.1,fromZ:0.5),"legacy overlap cannot deepen transiently")
+    check(!overlap.approaches(-0.2,0.5,fromX:-0.1,fromZ:0.5),"legacy overlap may escape")
+    for player in [false,true]{
+        let walker=try V12PedestrianSimulation(rows:rows)
+        check(walker.restore(initial),"sweep fixture")
+        walker.advance(x:player ? graze.x:0,z:player ? graze.z:0,dt:0.1,target:0,
+                       playerRadius:player ? graze.radius:0,parkedObstacles:player ? []:[graze])
+        check(walker.poses[0].x==10 && walker.poses[0].speed==0,"live full chord guard")
+        walker.advance(x:0,z:0,dt:0.1,target:0)
+        check(walker.poses[0].x>10,"cleared chord resumes")
+    }
+    print("V15_PEDESTRIAN_PARKED_SWEEP PASS parkedSlots=9 playerAndParkedSweep=true legacyEscape=true")
+}

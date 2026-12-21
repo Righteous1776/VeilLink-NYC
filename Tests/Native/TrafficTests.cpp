@@ -327,6 +327,9 @@ int main(){
         {170,100,2.7f},{180,100,2.8f},{190,100,2.6f},{200,100,3.0f},
         {210,100,3.15f},{220,100,3.15f}
     };
+    // Only the final admitted slot intersects the lane. All earlier
+    // circles are distant, so this also detects accidental truncation.
+    std::swap(ten[0],ten[NYC_TRAFFIC_OBSTACLE_CAPACITY-1]);
     assert(nyc_traffic_set_obstacles(blocked,ten,NYC_TRAFFIC_OBSTACLE_CAPACITY));
     assert(!nyc_traffic_set_obstacles(blocked,ten,NYC_TRAFFIC_OBSTACLE_CAPACITY+1));
     NYCDynamicCircle invalidObstacle{0,10,-1};

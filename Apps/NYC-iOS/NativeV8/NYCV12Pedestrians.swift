@@ -2,10 +2,24 @@ import Foundation
 
 struct V13PedestrianObstacle {
     let x,z,radius:Double
-    var valid:Bool{x.isFinite && z.isFinite && radius.isFinite && radius>0 && radius<=8}
+    // Six road-family slots and three other parked ride slots. The native
+    // traffic snapshot has ten circles including the controlled player.
+    static let parkedCapacity=9
+    var valid:Bool{x.isFinite && z.isFinite && abs(x)<=1_000_000 && abs(z)<=1_000_000 && radius.isFinite && radius>0 && radius<=8}
     func contains(_ px:Double,_ pz:Double)->Bool {hypot(px-x,pz-z)<radius+0.55}
     func approaches(_ px:Double,_ pz:Double,fromX:Double,fromZ:Double)->Bool{
-        contains(px,pz) && hypot(px-x,pz-z)<hypot(fromX-x,fromZ-z)-1e-8
+        // Sweep the complete bounded displacement. Endpoint-only distance
+        // misses a chord that clips a circular footprint and exits again.
+        let ox=fromX-x,oz=fromZ-z,dx=px-fromX,dz=pz-fromZ
+        let lengthSquared=dx*dx+dz*dz
+        guard lengthSquared>1e-16 else{return false}
+        let before=hypot(ox,oz)
+        let threshold=min(before,radius+0.55)
+        let t=max(0,min(1,-(ox*dx+oz*dz)/lengthSquared))
+        let closest=hypot(ox+t*dx,oz+t*dz)
+        // A pre-existing overlap may leave tangentially or outward, but
+        // may not deepen even transiently during the movement.
+        return closest<threshold-1e-8
     }
 }
 /// Same-tick reservations supplement the immutable start-of-tick
@@ -748,7 +762,7 @@ final class V12PedestrianSimulation {
             let cap=max(0,min(Self.capacity,target))
             let demand=policy.map{$0.target(cap:cap,streetDensity:density(x,z,phase:$0.phase))} ?? cap
             scheduledTarget=demand
-            step(x:x,z:z,target:demand,playerRadius:playerRadius.isFinite ? max(0,min(6.5,playerRadius)):0,policy:policy,rain:rain.isFinite ? max(0,min(1,rain)):0,parkedObstacles:Array(parkedObstacles.filter{$0.valid}.prefix(4)),reserveCrossing:reserveCrossing)
+            step(x:x,z:z,target:demand,playerRadius:playerRadius.isFinite ? max(0,min(6.5,playerRadius)):0,policy:policy,rain:rain.isFinite ? max(0,min(1,rain)):0,parkedObstacles:Array(parkedObstacles.filter{$0.valid}.prefix(V13PedestrianObstacle.parkedCapacity)),reserveCrossing:reserveCrossing)
         }
     }
     private func step(x:Double,z:Double,target:Int,playerRadius:Double,policy:V13PopulationPolicy?,rain:Double,parkedObstacles:[V13PedestrianObstacle],reserveCrossing:(V12PedestrianRoute)->Bool) {
@@ -818,6 +832,7 @@ final class V12PedestrianSimulation {
             }}
             return blocked
         }
+        let playerObstacle=playerRadius>0 ? V13PedestrianObstacle(x:x,z:z,radius:playerRadius):nil
         let first=people.isEmpty ? 0:Int(tick % UInt64(people.count))
         for offset in people.indices {
             let i=(first+offset)%people.count
@@ -859,7 +874,7 @@ final class V12PedestrianSimulation {
             let limit=finalGoal ? max(p.s,r.length*0.5):r.length
             let proposed=min(limit,p.s+preferred*elapsed)
             let f=proposed/r.length,px=r.ax+(r.bx-r.ax)*f,pz=r.az+(r.bz-r.az)*f
-            let approachingPlayer=playerRadius>0 && hypot(px-x,pz-z)<playerRadius+0.55 && hypot(px-x,pz-z)<hypot(point.x-x,point.z-z)
+            let approachingPlayer=playerObstacle?.approaches(px,pz,fromX:point.x,fromZ:point.z) ?? false
             let approachingParked=parkedObstacles.contains{$0.approaches(px,pz,fromX:point.x,fromZ:point.z)}
             let start=SIMD2(point.x,point.z)
             let motion=V15PedestrianTickReservations.Movement(actor:p.id,start:start,end:SIMD2(px,pz))
@@ -903,9 +918,7 @@ final class V12PedestrianSimulation {
                         let q=pose(retreat)
                         let retreatMotion=V15PedestrianTickReservations.Movement(
                             actor:p.id,start:start,end:SIMD2(q.x,q.z))
-                        let playerBlocked=playerRadius>0 &&
-                            hypot(q.x-x,q.z-z)<playerRadius+0.55 &&
-                            hypot(q.x-x,q.z-z)<hypot(point.x-x,point.z-z)
+                        let playerBlocked=playerObstacle?.approaches(q.x,q.z,fromX:point.x,fromZ:point.z) ?? false
                         let parkedBlocked=parkedObstacles.contains{
                             $0.approaches(q.x,q.z,fromX:point.x,fromZ:point.z)
                         }
@@ -938,9 +951,7 @@ final class V12PedestrianSimulation {
                     let n=routes[next]
                     let transfer=V15PedestrianTickReservations.Movement(
                         actor:p.id,start:start,end:SIMD2(n.ax,n.az))
-                    let transferPlayerBlocked=playerRadius>0 &&
-                        hypot(n.ax-x,n.az-z)<playerRadius+0.55 &&
-                        hypot(n.ax-x,n.az-z)<hypot(px-x,pz-z)
+                    let transferPlayerBlocked=playerObstacle?.approaches(n.ax,n.az,fromX:px,fromZ:pz) ?? false
                     let blockedTransfer=occupied(n.ax,n.az,p.id) ||
                         !blockingNeighbors(transfer).isEmpty ||
                         !reservations.permits(transfer)
