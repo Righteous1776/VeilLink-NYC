@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
-"""Self-test for v15-protection-readiness.py (Batch 04 gate P4).
+"""Positive/negative/boundary/recovery tests for v15-protection-readiness.py.
 
 Builds a synthetic simulator-app fixture from the repository's real static
-resources and synthetic receipts for one exact commit, then verifies that the
-positive case passes and each single-field corruption is rejected.
+resources, real ABI manifest/header and real census/provenance/join modules.
+It verifies the repaired P4 contract:
+  * same-size app tamper is rejected by recomputed SHA-256 manifest binding;
+  * preservation checks must be exactly the required 15 keys;
+  * regression receipts bind unique names/instances/evidence IDs to real
+    captured stdout files, digests, markers and last lines;
+  * manifest identity is recomputed from canonical actual member rows;
+  * optional road staging absence is explicitly recorded, never silent.
+Each mutation is reverted and the positive fixture must pass again.
 """
 from __future__ import annotations
 
 import copy
+import fnmatch
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -22,55 +31,178 @@ COMMIT = "b" * 40
 EXECUTABLE = "VeilLinkNYC"
 
 
-def load_readiness():
-    path = REPO / "Tools" / "CI" / "v15-protection-readiness.py"
-    spec = importlib.util.spec_from_file_location("v15_protection_readiness", path)
+def load_module(name, filename):
+    path = REPO / "Tools" / "CI" / filename
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def copy_asset(repo, app, source, target):
-    shutil.copytree(repo / "Assets" / source, app / target)
+readiness = load_module("v15_protection_readiness", "v15-protection-readiness.py")
+inventory = load_module("v15_package_input_inventory_test", "v15-package-input-inventory.py")
+road = load_module("v15_road_runtime_staging_test", "v15-road-runtime-staging.py")
 
 
-def main():
-    readiness = load_readiness()
-    with tempfile.TemporaryDirectory(prefix="nyc-protection-selftest-") as scratch:
-        scratch = Path(scratch)
-        app = scratch / EXECUTABLE + ".app" if False else scratch / (EXECUTABLE + ".app")
-        app.mkdir()
-        binary_bytes = (b"\xcf\xfa\xed\xfe fake-macho "
-                        + " ".join(readiness.DIAGNOSTIC_ANCHORS).encode() + b"\x00")
-        (app / EXECUTABLE).write_bytes(binary_bytes)
-        (app / "Info.plist").write_bytes(b"plist-fixture")
-        (app / "Assets.car").write_bytes(b"asset-car-fixture")
-        copy_asset(REPO, app, "City", "City")
-        copy_asset(REPO, app, "NYC/Boroughs", "Boroughs")
-        copy_asset(REPO, app, "Notices", "Notices")
-        inspection = readiness.inspect_app(app, EXECUTABLE)
-        assert all(inspection["diagnosticMarkers"].values())
-        assert not inspection["forbiddenContent"] and not inspection["secretHits"]
-        member_count = inspection["fileCount"]
-        logical_bytes = inspection["logicalBytes"]
+def write(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(data, bytes):
+        path.write_bytes(data)
+    else:
+        path.write_text(data, encoding="utf-8")
 
-        preservation = {
+
+def mutate(mapping, path, value):
+    mutated = copy.deepcopy(mapping)
+    node = mutated
+    for key in path[:-1]:
+        node = node[key]
+    node[path[-1]] = value
+    return mutated
+
+
+class Fixture:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.repo = self.root / "repo"
+        self.app = self.root / (EXECUTABLE + ".app")
+        self.evidence = self.root / "actual-app-evidence"
+        self.build = self.root / "build"
+        self.regression_path = self.build / "ReleaseEquivalentRegression.json"
+        self.regression_outputs = self.build / "ReleaseEquivalentRegression-outputs"
+        self.road_path = self.build / "RoadRuntimeStaging.json"
+        self.build_fixture()
+        self.build_receipts()
+        self.inspection = readiness.inspect_app(self.app, EXECUTABLE)
+
+    def build_fixture(self):
+        repo = self.repo
+        (repo / "Assets").mkdir(parents=True)
+        for source in ("City", "NYC/Boroughs", "Notices"):
+            shutil.copytree(REPO / "Assets" / source, repo / "Assets" / source)
+        for rel in ("Tools/CI/v15-abi-manifest.json",
+                    "Engine/Native/Interop/NYCNativeCore.h"):
+            target = repo / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO / rel, target)
+        for index, source in enumerate(sorted({p for paths in
+                                               readiness.SUITE_SOURCES.values()
+                                               for p in paths})):
+            write(repo / source, "// fixture source %d\n" % index)
+        for dependency in sorted({p for paths in readiness.SUITE_DEPENDENCIES.values()
+                                  for p in paths}):
+            target = repo / dependency
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO / dependency, target)
+        write(repo / "project.yml",
+              "targets:\n  VeilLinkNYC:\n    sources:\n"
+              "      - path: Build/NativeWorld\n"
+              "        type: folder\n"
+              "        buildPhase: resources\n"
+              "        optional: true\n")
+        write(repo / "Apps/NYC-iOS/NativeV8/NYCV15RoadRuntimePack.swift",
+              'enum V15RoadRuntimePack {\n'
+              '    static let argument="--nyc-v15-road-fleet"\n'
+              '    static func open(requested:UInt32,reserve:Any?) -> [Int:Int] {\n'
+              '        guard requested != 0,let reserve else{return [:]}\n'
+              '        return [:]\n'
+              '    }\n}\n')
+        (repo / "Build" / "NativeWorld").mkdir(parents=True)
+
+        app = self.app
+        anchors = " ".join(readiness.DIAGNOSTIC_ANCHORS).encode("utf-8")
+        binary = b"\xcf\xfa\xed\xfe fixture-macho " + anchors + b"\x00"
+        write(app / EXECUTABLE, binary)
+        write(app / "Info.plist", b"plist-fixture")
+        write(app / "Assets.car", b"asset-car-fixture")
+        write(app / "PkgInfo", b"APPL????")
+        write(app / "AppIcon60x60@2x.png", b"icon-fixture")
+        write(app / "default.metallib", b"metal-fixture")
+        for source in readiness.REPO_NOTICE_MAP.values():
+            bundle_name = next(k for k, v in readiness.REPO_NOTICE_MAP.items()
+                               if v == source)
+            write(app / bundle_name, (repo / source).read_bytes())
+        write(app / "NativeWorld/V15RegionalCandidate/world-static.index.json",
+              b'{"fixture":"regional"}')
+        write(app / "NativeWorld/V15RegionalCandidate/cells/a.fnd", b"cell a" * 64)
+        write(app / "NativeWorld/V15RegionalCandidate/cells/b.fnd", b"cell b" * 64)
+
+    def build_manifest_receipts(self):
+        app = self.app
+        census = inventory.c.census(app, prefix="Payload/VeilLinkNYC.app/")
+        members = inventory.p.inventory(app)
+        provenance = {
+            "schema": "nyc-v15-app-provenance.v1",
+            "sourceCommit": COMMIT,
+            "sourceBinding": "embedded-match",
+            "bundle": {"identifier": "com.zeostudio.VeilLinkNYC.nativeRC",
+                       "executable": EXECUTABLE, "platform": "iPhoneSimulator",
+                       "embeddedSourceCommit": COMMIT},
+            "images": [], "memberCount": len(members),
+            "logicalBytes": sum(row["bytes"] for row in members),
+            "inventorySHA256": inventory.pin(members), "members": members,
+            "reviewFlags": [], "signatureVerification": None,
+            "externalDSYM": {"bundled": False, "slices": 2, "uuidMatch": True},
+            "actualIPA": False, "releaseAccepted": False,
+            "scope": "fixture provenance only",
+        }
+        census_sha = inventory.pin(census)
+        provenance_sha = inventory.pin(provenance)
+        joined = inventory.j.join(census, provenance, census_sha, provenance_sha, COMMIT)
+        prefix = "NativeWorld/V15RegionalCandidate/"
+        region_rows = [{"path": row["path"][len(prefix):],
+                        "bytes": row["logicalBytes"], "sha256": row["sha256"]}
+                       for row in census["files"] if row["path"].startswith(prefix)]
+        embedded = {
+            "schema": "nyc-v15-embedded-regional-membership.v1",
+            "root": "NativeWorld/V15RegionalCandidate",
+            "exactSourceMembership": True, "bundledInSimulatorApp": True,
+            "candidateInstalled": True, "defaultActivation": False,
+            "dependencyClosureAccepted": False, "actualIPA": False,
+            "releaseAccepted": False, "memberCount": len(region_rows),
+            "logicalBytes": sum(row["bytes"] for row in region_rows),
+            "inventorySHA256": inventory.pin(region_rows),
+        }
+        summary = {
+            "sourceCommit": COMMIT, "sourceBinding": "embedded-match",
+            "base": joined, "externalDSYM": provenance["externalDSYM"],
+            "actualIPA": False,
+        }
+        return {
+            "census": census, "provenance": provenance, "joined": joined,
+            "embedded": embedded, "summary": summary,
+        }
+
+    def preservation(self, repo=None):
+        repo = Path(repo or self.repo)
+        manifest_path = repo / "Tools" / "CI" / "v15-abi-manifest.json"
+        header_path = repo / "Engine" / "Native" / "Interop" / "NYCNativeCore.h"
+        manifest = json.loads(manifest_path.read_bytes())
+        _, header_sha = readiness.file_sha256(header_path)
+        return {
             "schema": "nyc-v15-preservation-audit.v1",
             "sourceCommit": COMMIT,
             "passed": True,
-            "checks": {"check%d" % index: {"pass": True} for index in range(15)},
-            "abi": {"manifestSHA256": "a" * 64, "structCount": 34, "enumCount": 52,
-                    "functionCount": 106},
+            "checks": {name: {"pass": True, "detail": "fixture " + name}
+                       for name in readiness.REQUIRED_PRESERVATION_CHECKS},
+            "abi": {
+                "manifestPath": "Tools/CI/v15-abi-manifest.json",
+                "manifestSHA256": readiness.canonical_sha256(manifest),
+                "headerSHA256": header_sha,
+                "structCount": len(manifest["structs"]),
+                "enumCount": len(manifest["enums"]),
+                "functionCount": len(manifest["functions"]),
+            },
             "license": {"staticMembership": {"noticeLicenseComplete": False}},
-            "actualIPA": False,
-            "releaseAccepted": False,
+            "actualIPA": False, "releaseAccepted": False,
         }
-        settings = {
+
+    def settings(self):
+        return {
             "schema": "nyc-v15-release-settings.v1",
-            "sourceCommit": COMMIT,
-            "passed": True,
-            "configuration": "NativeRC",
-            "platform": "iphonesimulator",
+            "sourceCommit": COMMIT, "passed": True,
+            "configuration": "NativeRC", "platform": "iphonesimulator",
             "actualIPA": False,
             "warnings": ["V14-RC1 label retained for simulator readiness only"],
             "settings": {
@@ -86,199 +218,432 @@ def main():
                 "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) NYC_V8_RC",
             },
         }
-        external_dsym = {"uuidMatch": True, "slices": 2, "bundled": False}
-        provenance = {
-            "schema": "nyc-v15-app-provenance.v1",
-            "sourceCommit": COMMIT,
-            "sourceBinding": "embedded-match",
-            "bundle": {"identifier": "com.zeostudio.VeilLinkNYC.nativeRC",
-                       "executable": EXECUTABLE, "platform": "iPhoneSimulator",
-                       "embeddedSourceCommit": COMMIT},
-            "reviewFlags": [],
-            "externalDSYM": dict(external_dsym),
-            "memberCount": member_count,
-            "logicalBytes": logical_bytes,
-            "inventorySHA256": "c" * 64,
-            "actualIPA": False,
-        }
-        notice_names = ["Assets/" + name for name in
-                        ("City/index.html", "City/manifest.json", "Notices/Attribution.txt",
-                         "Notices/Slop-New-York-LICENSE.txt", "Notices/Three.js-LICENSE.txt")]
-        base_summary = {
-            "sourceCommit": COMMIT,
-            "sourceBinding": "embedded-match",
-            "reviewFlags": [],
-            "noticeCandidates": notice_names,
-            "noticeLicenseComplete": False,
-            "memberCount": member_count,
-            "logicalBytes": logical_bytes,
-        }
-        summary = {"sourceCommit": COMMIT, "sourceBinding": "embedded-match",
-                   "base": base_summary, "externalDSYM": dict(external_dsym)}
-        suites = []
-        for name, kind in (("pedestrian", "swift"), ("mobility", "swift"),
-                           ("runtime", "swift"), ("checkpoint-v3", "swift"),
-                           ("traffic-native", "cpp")):
-            suites.append({"name": name, "kind": kind, "status": "passed",
-                           "compileExit": 0, "runExit": 0, "markersMissing": [],
-                           "optimization": "-O" if kind == "swift" else "-O2",
-                           "durationMS": 100, "outputSHA256": "d" * 64})
-        regression = {"schema": "nyc-v15-release-equivalent-regression.v1",
-                      "sourceCommit": COMMIT, "platform": "darwin", "passed": True,
-                      "skippedSuites": [], "swiftVersion": "swift 6.2",
-                      "cppCompiler": "Apple clang", "suites": suites, "actualIPA": False}
 
-        def evaluate_all(pres=preservation, sett=settings, prov=provenance,
-                         summ=summary, regr=regression, insp=inspection,
-                         commit=COMMIT):
-            return readiness.evaluate(REPO, app, commit, pres, sett, prov, summ, regr, insp)
+    def regression(self, repo):
+        repo = Path(repo)
+        self.regression_outputs.mkdir(parents=True, exist_ok=True)
+        execution_id = "e" * 64
+        ci = {
+            "GITHUB_SHA": COMMIT,
+            "GITHUB_REPOSITORY": "Righteous1776/VeilLink-NYC",
+            "GITHUB_WORKFLOW": "fixture-readiness",
+            "GITHUB_JOB": "readiness",
+            "GITHUB_RUN_ID": "123456",
+            "GITHUB_RUN_NUMBER": "7",
+            "GITHUB_RUN_ATTEMPT": "1",
+            "GITHUB_EVENT_NAME": "push",
+            "GITHUB_SERVER_URL": "https://github.com",
+            "RUNNER_OS": "macOS", "RUNNER_ARCH": "ARM64",
+            "ImageOS": "macos26",
+        }
+        rows = []
+        for index, name in enumerate(readiness.REQUIRED_SUITES):
+            kind, sources, markers, optimization = readiness.SUITE_SPECS[name]
+            source_hashes = {source: hashlib.sha256((repo / source).read_bytes()).hexdigest()
+                             for source in list(sources) +
+                             readiness.SUITE_DEPENDENCIES[name]}
+            output_file = name + ".stdout"
+            raw = ("fixture %s\n%s\n" % (name, markers[0])).encode("utf-8")
+            (self.regression_outputs / output_file).write_bytes(raw)
+            last_line = markers[0]
+            instance_id = hashlib.sha256(
+                (execution_id + ":" + name).encode("utf-8")).hexdigest()[:32]
+            duration = 100 + index
+            compiler = ("Apple Swift version 6.3.3" if kind == "swift"
+                        else "Apple clang version 21.0.0")
+            material = {
+                "sourceCommit": COMMIT, "executionID": execution_id,
+                "instanceID": instance_id, "name": name, "kind": kind,
+                "sources": sources, "sourceHashes": source_hashes,
+                "compiler": compiler, "optimization": optimization,
+                "compileExit": 0, "runExit": 0, "outputFile": output_file,
+                "outputBytes": len(raw), "outputSHA256": hashlib.sha256(raw).hexdigest(),
+                "markersRequired": markers, "markersMissing": [],
+                "lastLine": last_line, "durationMS": duration, "status": "passed",
+            }
+            rows.append({
+                "name": name, "kind": kind, "sources": sources,
+                "sourceHashes": source_hashes, "instanceID": instance_id,
+                "markersRequired": markers, "markersMissing": [],
+                "optimization": optimization, "outputFile": output_file,
+                "compiler": compiler, "compileExit": 0, "runExit": 0,
+                "outputBytes": len(raw), "outputSHA256": material["outputSHA256"],
+                "status": "passed", "lastLine": last_line, "durationMS": duration,
+                "evidenceID": readiness.canonical_sha256(material),
+            })
+        return {
+            "schema": "nyc-v15-release-equivalent-regression.v1",
+            "sourceCommit": COMMIT, "executionID": execution_id,
+            "instanceExecutionID": execution_id,
+            "outputsDirectory": self.regression_outputs.name,
+            "executionEnvironment": {
+                "platform": "darwin", "machine": "arm64",
+                "pythonVersion": "3.12.0", "ci": ci,
+            },
+            "platform": "darwin", "swiftVersion": "Apple Swift version 6.3.3",
+            "cppCompiler": "Apple clang version 21.0.0",
+            "optimization": {"swift": "-O", "cpp": "-O2"},
+            "suites": rows, "skippedSuites": [], "passed": True,
+            "scope": "fixture optimized portable owner regressions",
+            "actualIPA": False, "releaseAccepted": False,
+        }
 
-        report = evaluate_all()
+    def road_receipt(self, repo, app):
+        payload = self.root / "road-artifacts.json"
+        payload.write_text(json.dumps({"total_count": 1, "artifacts": [{
+            "id": 16611722239, "name": road.ARTIFACT, "expired": True,
+            "size_in_bytes": 399239, "created_at": "2026-01-01T00:00:00Z",
+            "expires_at": "2026-01-08T00:00:00Z"}]}), encoding="utf-8")
+        staged = self.build / "RoadRuntimeStaging.staged.json"
+        road.stage(repo, COMMIT, road.BINDING_RUN, road.ARTIFACT, payload,
+                   Path(repo) / "Build" / "NativeWorld" / road.ROOT, staged)
+        return road.finalize(repo, COMMIT, app, staged, self.road_path)
+
+    def build_receipts(self):
+        self.build_manifest = self.build_manifest_receipts()
+        self.preservation_receipt = self.preservation()
+        self.settings_receipt = self.settings()
+        self.regression_receipt = self.regression(self.repo)
+        self.road_receipt_value = self.road_receipt(self.repo, self.app)
+        self.evidence = self.root / "actual-app-evidence"
+        self.evidence.mkdir(parents=True, exist_ok=True)
+        for name, value in (
+            ("base-size.json", self.build_manifest["census"]),
+            ("base-provenance.json", self.build_manifest["provenance"]),
+            ("base-joined.json", self.build_manifest["joined"]),
+            ("embedded-regional-membership.json", self.build_manifest["embedded"]),
+            ("summary.json", self.build_manifest["summary"]),
+        ):
+            write(self.evidence / name, json.dumps(value, sort_keys=True))
+
+    def evaluate(self, *, pres=None, sett=None, prov=None, summ=None, regr=None,
+                 insp=None, evidence=None, commit=COMMIT, road_receipt=None):
+        ev = evidence if evidence is not None else {
+            "census": self.build_manifest["census"],
+            "joined": self.build_manifest["joined"],
+            "embedded": self.build_manifest["embedded"],
+        }
+        return readiness.evaluate(
+            self.repo, self.app, commit,
+            pres if pres is not None else self.preservation_receipt,
+            sett if sett is not None else self.settings_receipt,
+            prov if prov is not None else self.build_manifest["provenance"],
+            summ if summ is not None else self.build_manifest["summary"],
+            regr if regr is not None else self.regression_receipt,
+            insp if insp is not None else self.inspection,
+            evidence=ev, regression_output_dir=self.regression_outputs,
+            road_staging=road_receipt if road_receipt is not None else self.road_receipt_value)
+
+
+def workflow_contract_test():
+    workflow = (REPO / ".github/workflows/v15-protection-readiness.yml").read_text(encoding="utf-8")
+    runner = (REPO / "Tools/CI/run-v15-apple-readiness.sh").read_text(encoding="utf-8")
+    patterns = []
+    in_paths = False
+    for line in workflow.splitlines():
+        if line.strip() == "paths:":
+            in_paths = True
+            continue
+        if in_paths:
+            stripped = line.strip()
+            if stripped.startswith("- '"):
+                patterns.append(stripped[3:-1])
+            elif stripped and not stripped.startswith("#"):
+                in_paths = False
+    assert patterns, "workflow path filters missing"
+    samples = (
+        "Apps/NYC-iOS/NativeV8/NYCV8Runtime.swift",
+        "Engine/Native/World/NYCTraffic.cpp",
+        "Tests/Native/TrafficTests.cpp",
+        "Assets/City/manifest.json",
+        "Assets/NYC/Boroughs/manhattan.json",
+        "Tools/CI/v15-protection-readiness.py",
+        "Tools/CI/v15-road-runtime-staging.py",
+        "Tools/CI/v15-scenes-lock.json",
+        "project.yml",
+        ".github/workflows/v15-protection-readiness.yml",
+    )
+    for sample in samples:
+        assert any(fnmatch.fnmatchcase(sample, pattern) for pattern in patterns), (
+            "workflow path filter misses " + sample)
+    assert "uses: actions/cache" not in workflow, "cache without dependency fingerprint"
+    assert "Build/ReleaseEquivalentRegression-outputs" in workflow
+    assert "Build/RoadRuntimeStaging.json" in workflow
+    assert "v15-road-runtime-staging.py" in runner
+    assert "--road-staging Build/RoadRuntimeStaging.json" in runner
+    assert "road runtime artifact listing API failed; refusing silent skip" in runner
+    assert "rm -rf Build/NativeWorld/V15RoadRuntime" not in runner
+
+
+def main():
+    workflow_contract_test()
+    with tempfile.TemporaryDirectory(prefix="nyc-protection-selftest-") as scratch:
+        root = Path(scratch)
+        fx = Fixture(root)
+        report = fx.evaluate()
         assert report["passed"] is True, {k: v["pass"] for k, v in report["checks"].items()}
         assert report["protectionReadinessScopedPass"] is True
         assert report["actualIPA"] is False and report["releaseAccepted"] is False
-        assert len(report["checks"]) == 7
+        assert len(report["checks"]) == len(readiness.REQUIRED_READINESS_CHECKS) == 9
         assert report["checks"]["bundleNoticePreservation"]["pass"] is True
-        assert report["summary"]["externalDSYM"] == external_dsym
-        print("positive: passed 7 readiness checks (files=%d bytes=%d)" %
-              (member_count, logical_bytes), flush=True)
+        assert report["checks"]["appResourceManifestIntegrity"]["pass"] is True
+        assert report["checks"]["roadRuntimeStagingRecorded"]["pass"] is True
+        assert report["roadRuntime"]["status"] == "optional-absent"
+        assert any("Optional road runtime pack is absent" in item for item in report["warnings"])
+        print("positive: passed 9 readiness checks (files=%d bytes=%d inventory=%s)" %
+              (report["summary"]["fileCount"], report["summary"]["logicalBytes"],
+               report["summary"]["inventorySHA256"][:16]), flush=True)
 
-        negatives = []
-
-        def negative(name, target, **overrides):
-            negatives.append((name, target, overrides))
-
-        def mutate(mapping, path, value):
-            mutated = copy.deepcopy(mapping)
-            node = mutated
-            for key in path[:-1]:
-                node = node[key]
-            node[path[-1]] = value
-            return mutated
-
-        negative("settings-debug-format", "releaseEquivalentSettings",
-                 sett=mutate(settings, ["settings", "DEBUG_INFORMATION_FORMAT"], "dwarf"))
-        negative("settings-debug-condition", "releaseEquivalentSettings",
-                 sett=mutate(settings, ["settings", "SWIFT_ACTIVE_COMPILATION_CONDITIONS"],
-                             "$(inherited) NYC_V8_RC DEBUG"))
-        negative("settings-code-signing", "releaseEquivalentSettings",
-                 sett=mutate(settings, ["settings", "CODE_SIGNING_ALLOWED"], "YES"))
-        negative("preservation-failed", "preservationAudit",
-                 pres=mutate(preservation, ["checks", "check0", "pass"], False))
-        negative("dsym-uuid-mismatch", "appProvenanceAndDsym",
-                 prov=mutate(provenance, ["externalDSYM", "uuidMatch"], False))
-        negative("provenance-review-flags", "appProvenanceAndDsym",
-                 prov=mutate(provenance, ["reviewFlags"], [{"path": "x", "reason": "y"}]))
-        negative("summary-binding", "appEvidenceBinding",
-                 summ=mutate(summary, ["sourceBinding"], "caller-declared-only"))
-        negative("summary-member-count", "appEvidenceBinding",
-                 summ=mutate(summary, ["base", "memberCount"], member_count + 1))
-        negative("regression-platform", "releaseEquivalentRegression",
-                 regr=mutate(regression, ["platform"], "linux"))
-        negative("regression-skipped", "releaseEquivalentRegression",
-                 regr=mutate(regression, ["skippedSuites"], ["checkpoint-v3"]))
-        negative("regression-missing-suite", "releaseEquivalentRegression",
-                 regr=mutate(regression, ["suites"], suites[:4]))
-        negative("regression-wrong-optimization", "releaseEquivalentRegression",
-                 regr=mutate(regression, ["suites", 0, "optimization"], "-Onone"))
-        negative("regression-marker-missing", "releaseEquivalentRegression",
-                 regr=mutate(regression, ["suites", 4, "markersMissing"], ["PASS"]))
-        negative("report-source-commit", "appEvidenceBinding", commit="e" * 40)
-        source_commit_mismatch = mutate(provenance, ["sourceCommit"], "e" * 40)
-        negative("provenance-commit-mismatch", "appProvenanceAndDsym", prov=source_commit_mismatch)
-
-        for name, target, overrides in negatives:
-            result = evaluate_all(**overrides)
+        def expect_rejected(name, target, restore=None, **overrides):
+            result = fx.evaluate(**overrides)
             assert result["passed"] is False, "accepted: " + name
             assert result["checks"][target]["pass"] is False, (
-                "wrong target failed for %s: %s" % (name, {k: v["pass"] for k, v in result["checks"].items()}))
-            print("rejected %-30s via %s" % (name, target), flush=True)
+                "wrong target for %s: %s" % (name, {k: v["pass"] for k, v in result["checks"].items()}))
+            if restore is not None:
+                restore()
+            assert fx.evaluate()["passed"] is True, "recovery failed after " + name
+            print("rejected %-36s via %s" % (name, target), flush=True)
 
-        binary_path = app / EXECUTABLE
+        # Same-size actual app member tamper: must be caught by recomputed SHA-256.
+        target_file = fx.app / "City" / "manifest.json"
+        original = target_file.read_bytes()
+        try:
+            tampered = bytearray(original)
+            tampered[0] = ord("X") if tampered[0] != ord("X") else ord("Y")
+            assert len(tampered) == len(original) and bytes(tampered) != original
+            target_file.write_bytes(bytes(tampered))
+            tampered_inspection = readiness.inspect_app(fx.app, EXECUTABLE)
+            assert tampered_inspection["fileCount"] == fx.inspection["fileCount"]
+            assert tampered_inspection["logicalBytes"] == fx.inspection["logicalBytes"]
+            expect_rejected("same-size-app-member-tamper", "appResourceManifestIntegrity",
+                            restore=lambda: target_file.write_bytes(original),
+                            insp=tampered_inspection)
+            assert readiness.inspect_app(fx.app, EXECUTABLE)["inventorySHA256"] == \
+                fx.inspection["inventorySHA256"]
+        finally:
+            target_file.write_bytes(original)
+
+        # Preservation must be exactly the 15 required checks.
+        pres = fx.preservation_receipt
+        first_pres_key = readiness.REQUIRED_PRESERVATION_CHECKS[0]
+        missing = copy.deepcopy(pres)
+        del missing["checks"][first_pres_key]
+        expect_rejected("preservation-check-missing", "preservationAudit", pres=missing)
+        custom = copy.deepcopy(pres)
+        del custom["checks"][first_pres_key]
+        custom["checks"]["check0"] = {"pass": True, "detail": "custom pass"}
+        expect_rejected("preservation-custom-check-substitution", "preservationAudit", pres=custom)
+        extra = copy.deepcopy(pres)
+        extra["checks"]["extraPass"] = {"pass": True, "detail": "extra pass"}
+        expect_rejected("preservation-extra-check", "preservationAudit", pres=extra)
+        failed_check = mutate(pres, ["checks", first_pres_key, "pass"], False)
+        expect_rejected("preservation-check-failed", "preservationAudit", pres=failed_check)
+        fake_manifest = mutate(pres, ["abi", "manifestSHA256"], "a" * 64)
+        expect_rejected("preservation-abi-manifest-digest", "preservationAudit", pres=fake_manifest)
+
+        # Regression: invalid summaries, duplicate records and real log binding.
+        regr = fx.regression_receipt
+        expect_rejected("regression-fake-output-sha",
+                        "releaseEquivalentRegression",
+                        regr=mutate(regr, ["suites", 0, "outputSHA256"], "d" * 64))
+        expect_rejected("regression-fake-evidence-id",
+                        "releaseEquivalentRegression",
+                        regr=mutate(regr, ["suites", 1, "evidenceID"], "0" * 64))
+        expect_rejected("regression-fake-instance-id",
+                        "releaseEquivalentRegression",
+                        regr=mutate(regr, ["suites", 2, "instanceID"], "1" * 32))
+        duplicate_row = copy.deepcopy(regr)
+        duplicate_row["suites"].append(copy.deepcopy(duplicate_row["suites"][0]))
+        expect_rejected("regression-duplicate-suite-record",
+                        "releaseEquivalentRegression", regr=duplicate_row)
+        duplicate_instance = copy.deepcopy(regr)
+        duplicate_instance["suites"][1]["instanceID"] = duplicate_instance["suites"][0]["instanceID"]
+        expect_rejected("regression-duplicate-instance-id",
+                        "releaseEquivalentRegression", regr=duplicate_instance)
+        duplicate_evidence = copy.deepcopy(regr)
+        duplicate_evidence["suites"][1]["evidenceID"] = duplicate_evidence["suites"][0]["evidenceID"]
+        expect_rejected("regression-duplicate-evidence-id",
+                        "releaseEquivalentRegression", regr=duplicate_evidence)
+        expect_rejected("regression-missing-suite",
+                        "releaseEquivalentRegression",
+                        regr=mutate(regr, ["suites"], regr["suites"][:4]))
+        expect_rejected("regression-wrong-platform",
+                        "releaseEquivalentRegression",
+                        regr=mutate(regr, ["platform"], "linux"))
+        expect_rejected("regression-skipped-suite",
+                        "releaseEquivalentRegression",
+                        regr=mutate(regr, ["skippedSuites"], ["traffic-native"]))
+        expect_rejected("regression-ci-sha-mismatch",
+                        "releaseEquivalentRegression",
+                        regr=mutate(regr, ["executionEnvironment", "ci", "GITHUB_SHA"], "e" * 40))
+
+        captured = fx.regression_outputs / "pedestrian.stdout"
+        original_capture = captured.read_bytes()
+        try:
+            changed = bytearray(original_capture)
+            changed[0] = ord("Q") if changed[0] != ord("Q") else ord("P")
+            captured.write_bytes(bytes(changed))
+            expect_rejected("regression-captured-log-same-size-tamper",
+                            "releaseEquivalentRegression",
+                            restore=lambda: captured.write_bytes(original_capture))
+            captured.unlink()
+            expect_rejected("regression-captured-log-missing", "releaseEquivalentRegression",
+                            restore=lambda: captured.write_bytes(original_capture))
+        finally:
+            captured.write_bytes(original_capture)
+
+        # Manifest identity: recompute from actual normalized rows.
+        prov = fx.build_manifest["provenance"]
+        expect_rejected("provenance-inventory-digest-fake",
+                        "appResourceManifestIntegrity",
+                        prov=mutate(prov, ["inventorySHA256"], "c" * 64))
+        expect_rejected("provenance-member-sha-fake",
+                        "appResourceManifestIntegrity",
+                        prov=mutate(prov, ["members", 0, "sha256"], "f" * 64))
+        evidence = {"census": fx.build_manifest["census"],
+                    "joined": fx.build_manifest["joined"],
+                    "embedded": fx.build_manifest["embedded"]}
+        bad_joined = mutate(evidence, ["joined", "memberCount"],
+                            evidence["joined"]["memberCount"] + 1)
+        expect_rejected("joined-evidence-member-count-fake",
+                        "appResourceManifestIntegrity", evidence=bad_joined)
+        bad_census = mutate(evidence, ["census", "files", 0, "sha256"], "1" * 64)
+        expect_rejected("census-member-digest-fake",
+                        "appResourceManifestIntegrity", evidence=bad_census)
+        bad_embed = mutate(evidence, ["embedded", "inventorySHA256"], "2" * 64)
+        expect_rejected("embedded-regional-digest-fake",
+                        "appResourceManifestIntegrity", evidence=bad_embed)
+
+        # Settings / provenance / summary / road receipt mutations.
+        expect_rejected("settings-debug-format", "releaseEquivalentSettings",
+                        sett=mutate(fx.settings_receipt,
+                                    ["settings", "DEBUG_INFORMATION_FORMAT"], "dwarf"))
+        expect_rejected("settings-debug-condition", "releaseEquivalentSettings",
+                        sett=mutate(fx.settings_receipt,
+                                    ["settings", "SWIFT_ACTIVE_COMPILATION_CONDITIONS"],
+                                    "$(inherited) NYC_V8_RC DEBUG"))
+        expect_rejected("settings-code-signing", "releaseEquivalentSettings",
+                        sett=mutate(fx.settings_receipt,
+                                    ["settings", "CODE_SIGNING_ALLOWED"], "YES"))
+        expect_rejected("dsym-uuid-mismatch", "appProvenanceAndDsym",
+                        prov=mutate(prov, ["externalDSYM", "uuidMatch"], False))
+        expect_rejected("provenance-review-flags", "appProvenanceAndDsym",
+                        prov=mutate(prov, ["reviewFlags"],
+                                    [{"path": "x", "reason": "y"}]))
+        expect_rejected("provenance-commit-mismatch", "appProvenanceAndDsym",
+                        prov=mutate(prov, ["sourceCommit"], "e" * 40))
+        expect_rejected("summary-binding", "appEvidenceBinding",
+                        summ=mutate(fx.build_manifest["summary"], ["sourceBinding"],
+                                    "caller-declared-only"))
+        expect_rejected("summary-member-count", "appEvidenceBinding",
+                        summ=mutate(fx.build_manifest["summary"], ["base", "memberCount"],
+                                    fx.build_manifest["summary"]["base"]["memberCount"] + 1))
+        expect_rejected("report-source-commit", "appEvidenceBinding", commit="e" * 40)
+
+        rx = fx.road_receipt_value
+        expect_rejected("road-receipt-missing", "roadRuntimeStagingRecorded",
+                        road_receipt={})
+        expect_rejected("road-missing-scope-empty", "roadRuntimeStagingRecorded",
+                        road_receipt=mutate(rx, ["missingScope"], []))
+        expect_rejected("road-silent-skip-true", "roadRuntimeStagingRecorded",
+                        road_receipt=mutate(rx, ["silentSkip"], True))
+        expect_rejected("road-required-flag-true", "roadRuntimeStagingRecorded",
+                        road_receipt=mutate(rx, ["requiredForBaseAcceptance"], True))
+        fake_staged = copy.deepcopy(rx)
+        fake_staged["status"] = "staged-verified"
+        fake_staged["reason"] = "verified"
+        expect_rejected("road-forged-staged-verified", "roadRuntimeStagingRecorded",
+                        road_receipt=fake_staged)
+
+        # Bundle hygiene mutations with recovery.
+        binary_path = fx.app / EXECUTABLE
         original_binary = binary_path.read_bytes()
         try:
-            redactions = 0
             for marker, anchors in readiness.DIAGNOSTIC_CHANNELS:
                 for anchor in anchors:
                     redacted = original_binary.replace(anchor.encode(), b"R" * len(anchor.encode()))
-                    assert redacted != original_binary, "anchor absent from fixture: " + anchor
+                    assert redacted != original_binary
                     binary_path.write_bytes(redacted)
-                    weakened = readiness.inspect_app(app, EXECUTABLE)
-                    assert weakened["diagnosticMarkers"][marker] is False, marker
-                    result = evaluate_all(insp=weakened)
-                    assert result["passed"] is False
-                    assert result["checks"]["bundleHygieneAndDiagnostics"]["pass"] is False
-                    redactions += 1
-            print("rejected marker-anchor-redaction x%d via bundleHygieneAndDiagnostics" %
-                  redactions, flush=True)
+                    weakened = readiness.inspect_app(fx.app, EXECUTABLE)
+                    assert weakened["diagnosticMarkers"][marker] is False
+                    expect_rejected("marker-anchor-redaction:" + anchor,
+                                    "bundleHygieneAndDiagnostics", insp=weakened,
+                                    restore=lambda: binary_path.write_bytes(original_binary))
         finally:
             binary_path.write_bytes(original_binary)
 
-        plist_path = app / "Info.plist"
+        plist_path = fx.app / "Info.plist"
         original_plist = plist_path.read_bytes()
         try:
             plist_path.write_bytes(original_plist + b"\n-----BEGIN PRIVATE KEY-----\nAAAA\n")
-            leaked = readiness.inspect_app(app, EXECUTABLE)
+            leaked = readiness.inspect_app(fx.app, EXECUTABLE)
             assert any("pem-private-key" in row["patterns"] for row in leaked["secretHits"])
-            result = evaluate_all(insp=leaked)
-            assert result["passed"] is False
-            assert result["checks"]["bundleHygieneAndDiagnostics"]["pass"] is False
-            print("rejected credential-pattern           via bundleHygieneAndDiagnostics", flush=True)
+            expect_rejected("credential-pattern", "bundleHygieneAndDiagnostics", insp=leaked,
+                            restore=lambda: plist_path.write_bytes(original_plist))
         finally:
             plist_path.write_bytes(original_plist)
 
-        forbidden = app / "City" / "leak.swift"
+        source_leak = fx.app / "City" / "leak.swift"
         try:
-            forbidden.write_text("let leaked = 1\n", encoding="utf-8")
-            dirty = readiness.inspect_app(app, EXECUTABLE)
-            assert any(row["path"] == "City/leak.swift" for row in dirty["forbiddenContent"])
-            assert dirty["fileCount"] == member_count + 1
-            result = evaluate_all(insp=dirty)
-            assert result["passed"] is False
-            assert result["checks"]["bundleHygieneAndDiagnostics"]["pass"] is False
-            print("rejected source-file-in-bundle      via bundleHygieneAndDiagnostics", flush=True)
+            source_leak.write_text("let leaked = 1\n", encoding="utf-8")
+            dirty = readiness.inspect_app(fx.app, EXECUTABLE)
+            expect_rejected("source-file-in-bundle", "bundleHygieneAndDiagnostics", insp=dirty,
+                            restore=lambda: source_leak.unlink(missing_ok=True))
         finally:
-            forbidden.unlink(missing_ok=True)
+            source_leak.unlink(missing_ok=True)
 
-        dsym_dir = app / "VeilLinkNYC.app.dSYM" / "Contents"
+        dsym_dir = fx.app / (EXECUTABLE + ".app.dSYM") / "Contents"
         try:
             dsym_dir.mkdir(parents=True)
             (dsym_dir / "Info.plist").write_bytes(b"dsym")
-            bundled = readiness.inspect_app(app, EXECUTABLE)
-            assert any("bundled-dsym" in row["reasons"] for row in bundled["forbiddenContent"])
-            result = evaluate_all(insp=bundled)
-            assert result["passed"] is False
-            print("rejected bundled-dsym               via bundleHygieneAndDiagnostics", flush=True)
+            bundled = readiness.inspect_app(fx.app, EXECUTABLE)
+            expect_rejected("bundled-dsym", "bundleHygieneAndDiagnostics", insp=bundled,
+                            restore=lambda: shutil.rmtree(fx.app / (EXECUTABLE + ".app.dSYM"),
+                                                          ignore_errors=True))
         finally:
-            shutil.rmtree(app / "VeilLinkNYC.app.dSYM", ignore_errors=True)
+            shutil.rmtree(fx.app / (EXECUTABLE + ".app.dSYM"), ignore_errors=True)
 
-        link = app / "City" / "linked-manifest.json"
+        link = fx.app / "City" / "linked-manifest.json"
         try:
-            link.symlink_to(app / "City" / "manifest.json")
-            with_link = readiness.inspect_app(app, EXECUTABLE)
-            assert "City/linked-manifest.json" in with_link["symlinks"]
-            result = evaluate_all(insp=with_link)
-            assert result["passed"] is False
-            print("rejected symlink-in-bundle          via bundleHygieneAndDiagnostics", flush=True)
+            link.symlink_to(fx.app / "City" / "manifest.json")
+            with_link = readiness.inspect_app(fx.app, EXECUTABLE)
+            expect_rejected("symlink-in-bundle", "bundleHygieneAndDiagnostics", insp=with_link,
+                            restore=lambda: link.unlink(missing_ok=True))
         finally:
             link.unlink(missing_ok=True)
 
-        notice = app / "Notices" / "Attribution.txt"
+        notice = fx.app / "Notices" / "Attribution.txt"
         original_notice = notice.read_bytes()
         try:
             notice.write_bytes(original_notice + b"\n")
-            drifted = readiness.inspect_app(app, EXECUTABLE)
-            result = evaluate_all(insp=drifted)
-            assert result["passed"] is False
-            assert result["checks"]["bundleNoticePreservation"]["pass"] is False
-            print("rejected bundle-notice-drift        via bundleNoticePreservation", flush=True)
+            drifted = readiness.inspect_app(fx.app, EXECUTABLE)
+            expect_rejected("bundle-notice-drift", "bundleNoticePreservation", insp=drifted,
+                            restore=lambda: notice.write_bytes(original_notice))
         finally:
             notice.write_bytes(original_notice)
 
-        restored = readiness.inspect_app(app, EXECUTABLE)
-        assert evaluate_all(insp=restored)["passed"] is True
-    print("V15_PROTECTION_READINESS_SELF_TEST PASS positive+%d negatives+7 bundle mutations" %
-          len(negatives))
+        # Duplicate JSON keys / non-finite constants must be rejected.
+        dup_json = root / "duplicate.json"
+        dup_json.write_text('{"a":1,"a":2}', encoding="utf-8")
+        try:
+            readiness.read_json(dup_json)
+            raise AssertionError("duplicate JSON keys accepted")
+        except ValueError:
+            pass
+        nan_json = root / "nan.json"
+        nan_json.write_text('{"a":NaN}', encoding="utf-8")
+        try:
+            readiness.read_json(nan_json)
+            raise AssertionError("non-finite JSON accepted")
+        except ValueError:
+            pass
+
+        final_inspection = readiness.inspect_app(fx.app, EXECUTABLE)
+        assert final_inspection["inventorySHA256"] == fx.inspection["inventorySHA256"]
+        assert final_inspection["memberIdentitySHA256"] == fx.inspection["memberIdentitySHA256"]
+        final = fx.evaluate(insp=final_inspection)
+        assert final["passed"] is True
+        print("V15_PROTECTION_READINESS_SELF_TEST PASS positive+all negatives+recoveries") ,
 
 
 if __name__ == "__main__":

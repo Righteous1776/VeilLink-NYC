@@ -48,18 +48,18 @@ python3 Tools/CI/verify-v15-walker-pack.py Build/NativeWorld/V15Walker \
   --lock Tools/CI/v15-scenes-lock.json --receipt Build/WalkerBefore.json
 echo "fce06d15804dbc93b2f6d171c2a9b9b806b9c0d21a0789f37f29c89760e31bfc  Build/WalkerBefore.json" | shasum -a 256 -c -
 
-ROAD_OK=0
-ROAD_ID="$(lookup_run_artifact 48962103468 NYC-V15-Road-Runtime-Expanded || true)"
-if [ -n "${ROAD_ID:-}" ] && fetch_artifact_id "$ROAD_ID" Build/NativeWorld/V15RoadRuntime 2>/dev/null; then
-  if python3 Tools/CI/verify-v15-road-bundle.py Build/NativeWorld/V15RoadRuntime; then
-    ROAD_OK=1
-  else
-    rm -rf Build/NativeWorld/V15RoadRuntime
-  fi
-else
-  rm -rf Build/NativeWorld/V15RoadRuntime
+ROAD_RECEIPT=Build/RoadRuntimeStaging.json
+if ! curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+  "${API}/actions/runs/48962103468/artifacts?per_page=100" -o /tmp/road-artifacts.json; then
+  echo "road runtime artifact listing API failed; refusing silent skip" >&2
+  exit 1
 fi
-echo "road_runtime_staged=${ROAD_OK}"
+python3 Tools/CI/v15-road-runtime-staging.py stage --repo . \
+  --source-commit "$GITHUB_SHA" --run-id 48962103468 \
+  --artifact-name NYC-V15-Road-Runtime-Expanded \
+  --artifacts-json /tmp/road-artifacts.json \
+  --destination Build/NativeWorld/V15RoadRuntime \
+  --output "$ROAD_RECEIPT" | tee Build/ReadinessLogs/road-runtime-stage.log
 
 fetch_artifact_id 16841158186 Build/NativeWorld/V15RegionalCandidate
 fetch_artifact_id 16841087524 Build/RegionalEvidenceReceipt
@@ -81,8 +81,15 @@ python3 Tools/CI/verify-v15-parking-bundle.py "$APP/NativeWorld/V15ParkingMetal"
 python3 Tools/CI/verify-v15-walker-pack.py "$APP/NativeWorld/V15Walker" \
   --lock Tools/CI/v15-scenes-lock.json --receipt Build/WalkerAfter.json
 cmp Build/WalkerBefore.json Build/WalkerAfter.json
-if [ "$ROAD_OK" = "1" ]; then
-  python3 Tools/CI/verify-v15-road-bundle.py "$APP/NativeWorld/V15RoadRuntime"
+python3 Tools/CI/v15-road-runtime-staging.py finalize --repo . \
+  --source-commit "$GITHUB_SHA" --app "$APP" --receipt "$ROAD_RECEIPT" \
+  --output "$ROAD_RECEIPT" | tee Build/ReadinessLogs/road-runtime-finalize.log
+ROAD_STATUS="$(python3 -c 'import json; print(json.load(open("Build/RoadRuntimeStaging.json"))["status"])')"
+if [ "$ROAD_STATUS" = "staged-verified" ]; then
+  python3 Tools/CI/verify-v15-road-bundle.py "$APP/NativeWorld/V15RoadRuntime" 48962103468
+  echo "road_runtime_staged=1 road_runtime_status=staged-verified"
+else
+  echo "road_runtime_staged=0 road_runtime_status=optional-absent recorded_in=Build/RoadRuntimeStaging.json"
 fi
 
 args=()
@@ -100,6 +107,8 @@ python3 Tools/CI/v15-audit-app-evidence.py "$APP" --source-commit "$GITHUB_SHA" 
 
 python3 Tools/CI/test-v15-package-input-inventory.py 2>&1 | tee Build/ReadinessLogs/package-input-inventory-selftest.log
 python3 Tools/CI/test-v15-prepack-estimate.py 2>&1 | tee Build/ReadinessLogs/prepack-estimate-selftest.log
+python3 Tools/CI/test-v15-road-runtime-staging.py 2>&1 | tee Build/ReadinessLogs/road-staging-selftest.log
+python3 Tools/CI/test-v15-release-equivalent-regression.py 2>&1 | tee Build/ReadinessLogs/regression-tool-selftest.log
 python3 Tools/CI/v15-package-input-inventory.py --repo . --app "$APP" \
   --app-evidence-dir Build/ActualAppEvidence --source-commit "$GITHUB_SHA" \
   --output Build/PackageInputInventory.json | tee Build/ReadinessLogs/package-input-inventory.log
@@ -128,4 +137,5 @@ python3 Tools/CI/v15-protection-readiness.py --repo . --app "$APP" \
   --preservation Build/PreservationAudit.json \
   --settings Build/ReleaseSettingsAudit.json \
   --regression Build/ReleaseEquivalentRegression.json \
+  --road-staging Build/RoadRuntimeStaging.json \
   --output Build/ProtectionReadiness.json | tee Build/ReadinessLogs/protection-readiness.log
