@@ -1,4 +1,7 @@
 # Round 85: S1/S4 package inventory and prepack estimate plus P2/P4 checks (no IPA)
+# Remediation exact-head trigger uses a fresh serialized group suffix so the
+# completed run does not leave a stale pending concurrency entry. Historical
+# runs and artifacts remain untouched; cancel-in-progress stays false.
 name: V15 S1 S4 package inventory prepack and P2 P4 readiness (no IPA)
 on:
   push:
@@ -23,7 +26,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: v15-protection-readiness-${{ github.ref }}
+  group: v15-protection-readiness-${{ github.ref }}-remediation
   cancel-in-progress: false
 jobs:
   readiness:
