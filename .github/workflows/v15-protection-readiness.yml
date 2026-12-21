@@ -1,4 +1,4 @@
-# Round 84: P4 diagnostic anchors for Swift small strings; exact evidence rerun
+# Round 84: P2/P4 verified and ledger committed; final exact-head confirmation rerun
 name: V15 P2 P4 preservation and protection readiness (no IPA)
 on:
   push:
