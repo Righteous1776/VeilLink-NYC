@@ -5550,7 +5550,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 if logMetrics {self.logFrameMetrics(cpu:cpuMS,gpu:gpuMS,cache:cpuBytes,buffers:reportedGPUBytes,pressure:pressureLevel,thermal:thermal,candidates:boroughCount,visible:boroughVisible)}
                 if first || logMetrics || candidateResult?.newEpoch==true {
                     if let visual=faults.visualIssue {journal.record("resource",visual)}
-                    if let actor=faults.actorIssue {journal.record("v15ActorFrame",actor)}
+                    if let actor=faults.actorIssue {journal.record("v15ActorFrame","actorIssue detail: "+actor)}
                     if logMetrics {
                         self.model.performance.append(.init(cpuMS:cpuMS,gpuMS:gpuMS,completedFrames:journal.snapshot().frames,cacheBytes:cpuBytes,bufferBytes:reportedGPUBytes,pressure:pressureLevel,thermal:thermal,time:now))
                         journal.record("coverage","visual=\(snapshot.chunks.count) ground=\(staticSnapshot.chunks.count) physics=\(physicalIDs.count)")

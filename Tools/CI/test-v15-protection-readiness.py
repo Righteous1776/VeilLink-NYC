@@ -20,7 +20,6 @@ sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[2]
 COMMIT = "b" * 40
 EXECUTABLE = "VeilLinkNYC"
-MARKERS = ("v15CorePipeline", "v15StartupStage", "v15RenderPass", "v15ActorFrame")
 
 
 def load_readiness():
@@ -41,7 +40,8 @@ def main():
         scratch = Path(scratch)
         app = scratch / EXECUTABLE + ".app" if False else scratch / (EXECUTABLE + ".app")
         app.mkdir()
-        binary_bytes = b"\xcf\xfa\xed\xfe fake-macho " + " ".join(MARKERS).encode() + b"\x00"
+        binary_bytes = (b"\xcf\xfa\xed\xfe fake-macho "
+                        + " ".join(readiness.DIAGNOSTIC_ANCHORS).encode() + b"\x00")
         (app / EXECUTABLE).write_bytes(binary_bytes)
         (app / "Info.plist").write_bytes(b"plist-fixture")
         (app / "Assets.car").write_bytes(b"asset-car-fixture")
@@ -197,15 +197,20 @@ def main():
         binary_path = app / EXECUTABLE
         original_binary = binary_path.read_bytes()
         try:
-            for marker in MARKERS:
-                binary_path.write_bytes(original_binary.replace(marker.encode(), b"REDACTED"))
-                weakened = readiness.inspect_app(app, EXECUTABLE)
-                assert weakened["diagnosticMarkers"][marker] is False
-                result = evaluate_all(insp=weakened)
-                assert result["passed"] is False
-                assert result["checks"]["bundleHygieneAndDiagnostics"]["pass"] is False
-            print("rejected marker-redaction x%d          via bundleHygieneAndDiagnostics" %
-                  len(MARKERS), flush=True)
+            redactions = 0
+            for marker, anchors in readiness.DIAGNOSTIC_CHANNELS:
+                for anchor in anchors:
+                    redacted = original_binary.replace(anchor.encode(), b"R" * len(anchor.encode()))
+                    assert redacted != original_binary, "anchor absent from fixture: " + anchor
+                    binary_path.write_bytes(redacted)
+                    weakened = readiness.inspect_app(app, EXECUTABLE)
+                    assert weakened["diagnosticMarkers"][marker] is False, marker
+                    result = evaluate_all(insp=weakened)
+                    assert result["passed"] is False
+                    assert result["checks"]["bundleHygieneAndDiagnostics"]["pass"] is False
+                    redactions += 1
+            print("rejected marker-anchor-redaction x%d via bundleHygieneAndDiagnostics" %
+                  redactions, flush=True)
         finally:
             binary_path.write_bytes(original_binary)
 

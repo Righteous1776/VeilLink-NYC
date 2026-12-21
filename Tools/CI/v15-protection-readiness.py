@@ -26,7 +26,19 @@ SETTINGS_SCHEMA = "nyc-v15-release-settings.v1"
 PROVENANCE_SCHEMA = "nyc-v15-app-provenance.v1"
 REGRESSION_SCHEMA = "nyc-v15-release-equivalent-regression.v1"
 REQUIRED_SUITES = ("pedestrian", "mobility", "runtime", "checkpoint-v3", "traffic-native")
-DIAGNOSTIC_MARKERS = ("v15CorePipeline", "v15StartupStage", "v15RenderPass", "v15ActorFrame")
+# Swift stores string literals of at most 15 UTF-8 bytes inline as register
+# immediates under -O, so the short marker names themselves do not appear as
+# contiguous executable bytes. Each channel is therefore evidenced by long
+# payload literals (>15 bytes) emitted in the same journal.record expression;
+# the P2 source audit separately confirms every marker callsite is present.
+DIAGNOSTIC_CHANNELS = (
+    ("v15CorePipeline", ("queued serial compiler", "ready elapsedMS=")),
+    ("v15StartupStage", ("mainPublish elapsedMS=", "mainSimulationConfigure elapsedMS=")),
+    ("v15RenderPass", (" massingContinuity=",)),
+    ("v15ActorFrame", ("actorIssue detail: ",)),
+)
+DIAGNOSTIC_MARKERS = tuple(marker for marker, _ in DIAGNOSTIC_CHANNELS)
+DIAGNOSTIC_ANCHORS = tuple(anchor for _, anchors in DIAGNOSTIC_CHANNELS for anchor in anchors)
 FORBIDDEN_EXTENSIONS = {
     ".swift", ".m", ".mm", ".cpp", ".cc", ".c", ".h", ".hpp", ".map",
     ".xcresult", ".p12", ".pfx", ".pem", ".key", ".p8",
@@ -108,7 +120,7 @@ def scan_file(path, combined):
     return sorted(hits)
 
 
-def inspect_app(app, executable, markers=DIAGNOSTIC_MARKERS):
+def inspect_app(app, executable, channels=DIAGNOSTIC_CHANNELS):
     app = Path(app).resolve()
     require(app.is_dir() and not app.is_symlink(), "app bundle directory required")
     forbidden = []
@@ -145,9 +157,16 @@ def inspect_app(app, executable, markers=DIAGNOSTIC_MARKERS):
     with binary.open("rb") as stream:
         data = stream.read()
     marker_presence = {}
-    for marker in markers:
-        marker_bytes = marker.encode("utf-8")
-        marker_presence[marker] = marker_bytes in data
+    anchor_details = {}
+    for marker, anchors in channels:
+        rows = []
+        for anchor in anchors:
+            anchor_bytes = anchor.encode("utf-8")
+            rows.append({"literal": anchor, "bytes": len(anchor_bytes),
+                         "utf8BytesOverSmallStringLimit": len(anchor_bytes) > 15,
+                         "present": anchor_bytes in data})
+        marker_presence[marker] = all(row["present"] for row in rows)
+        anchor_details[marker] = rows
     return {
         "fileCount": len(files),
         "logicalBytes": sum(row["bytes"] for row in files),
@@ -157,6 +176,7 @@ def inspect_app(app, executable, markers=DIAGNOSTIC_MARKERS):
         "secretHits": secret_hits,
         "secretPatterns": [name for name, _ in SECRET_PATTERNS],
         "diagnosticMarkers": marker_presence,
+        "diagnosticAnchors": anchor_details,
         "assetsCarPresent": (app / "Assets.car").is_file(),
         "infoPlistPresent": (app / "Info.plist").is_file(),
     }
@@ -314,6 +334,7 @@ def evaluate(repo, app, source_commit, preservation, settings, provenance,
         "secretHits": inspection["secretHits"],
         "secretPatterns": inspection["secretPatterns"],
         "diagnosticMarkers": inspection["diagnosticMarkers"],
+        "diagnosticAnchors": inspection.get("diagnosticAnchors", {}),
         "assetsCarPresent": inspection["assetsCarPresent"],
         "infoPlistPresent": inspection["infoPlistPresent"],
     })
@@ -356,6 +377,7 @@ def evaluate(repo, app, source_commit, preservation, settings, provenance,
             "abiManifestSHA256": preservation.get("abi", {}).get("manifestSHA256"),
             "regressionSuites": sorted(suite_rows),
             "diagnosticMarkers": inspection["diagnosticMarkers"],
+            "diagnosticAnchors": inspection.get("diagnosticAnchors", {}),
             "noticeMemberCount": len(notice_rows),
         },
         "warnings": warnings,
