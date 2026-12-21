@@ -1,0 +1,122 @@
+#!/bin/bash
+# Release-equivalent NativeRC simulator build and V15 P2/P4 evidence (no IPA).
+# Mirrors the existing pinned-artifact staging used by the Apple SDK workflow:
+# unsigned simulator build, resource checks, app evidence, preservation audit,
+# effective settings audit, -O/-O2 harness regression and readiness report.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT"
+REPO="Righteous1776/VeilLink-NYC"
+API="https://api.github.com/repos/${REPO}"
+APP="Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app"
+mkdir -p Build/ReadinessLogs Build/NativeWorld Build/V15TransportRuntime
+
+fetch_artifact_id() {
+  local artifact_id="$1"
+  local dest="$2"
+  rm -rf "$dest"
+  mkdir -p "$dest"
+  curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+    "${API}/actions/artifacts/${artifact_id}/zip" -o "/tmp/nyc-artifact-${artifact_id}.zip"
+  unzip -q -o "/tmp/nyc-artifact-${artifact_id}.zip" -d "$dest"
+}
+
+lookup_run_artifact() {
+  local run_id="$1"
+  local name="$2"
+  curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+    "${API}/actions/runs/${run_id}/artifacts?per_page=100" | python3 -c '
+import json, sys
+want = sys.argv[1]
+data = json.load(sys.stdin)
+for row in data.get("artifacts", []):
+    if row.get("name") == want and not row.get("expired"):
+        print(row["id"])
+        break
+' "$name"
+}
+
+command -v xcodegen >/dev/null || brew install xcodegen
+
+fetch_artifact_id 16676115842 Build/NativeWorld/V15AerospacePreview
+fetch_artifact_id 16676157058 Build/NativeWorld/V15AerospaceExhibits
+fetch_artifact_id 16711543698 Build/NativeWorld/V15ParkingMetal
+python3 Tools/CI/verify-v15-parking-bundle.py Build/NativeWorld/V15ParkingMetal
+fetch_artifact_id 16752101676 Build/NativeWorld/V15Walker
+python3 Tools/CI/verify-v15-walker-pack.py Build/NativeWorld/V15Walker \
+  --lock Tools/CI/v15-scenes-lock.json --receipt Build/WalkerBefore.json
+echo "fce06d15804dbc93b2f6d171c2a9b9b806b9c0d21a0789f37f29c89760e31bfc  Build/WalkerBefore.json" | shasum -a 256 -c -
+
+ROAD_OK=0
+ROAD_ID="$(lookup_run_artifact 48962103468 NYC-V15-Road-Runtime-Expanded || true)"
+if [ -n "${ROAD_ID:-}" ] && fetch_artifact_id "$ROAD_ID" Build/NativeWorld/V15RoadRuntime 2>/dev/null; then
+  if python3 Tools/CI/verify-v15-road-bundle.py Build/NativeWorld/V15RoadRuntime; then
+    ROAD_OK=1
+  else
+    rm -rf Build/NativeWorld/V15RoadRuntime
+  fi
+else
+  rm -rf Build/NativeWorld/V15RoadRuntime
+fi
+echo "road_runtime_staged=${ROAD_OK}"
+
+fetch_artifact_id 16841158186 Build/NativeWorld/V15RegionalCandidate
+fetch_artifact_id 16841087524 Build/RegionalEvidenceReceipt
+
+python3 Tools/WorldCompiler/prepare-app-icon.py
+xcodegen generate --spec project.yml
+set -o pipefail
+xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC \
+  -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+  CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" \
+  -derivedDataPath Build/V14NovaSDK build
+python3 Tests/Native/check-rc-plist.py "$APP"
+
+python3 Tools/CI/v15-static-resource-membership.py . --app "$APP" \
+  --source-commit "$GITHUB_SHA" --output Build/StaticResourceEvidence.json
+python3 Tools/CI/verify-v15-aerospace-preview.py "$APP/NativeWorld/V15AerospacePreview"
+python3 Tools/CI/verify-v15-aerospace-preview.py "$APP/NativeWorld/V15AerospaceExhibits" exhibits
+python3 Tools/CI/verify-v15-parking-bundle.py "$APP/NativeWorld/V15ParkingMetal"
+python3 Tools/CI/verify-v15-walker-pack.py "$APP/NativeWorld/V15Walker" \
+  --lock Tools/CI/v15-scenes-lock.json --receipt Build/WalkerAfter.json
+cmp Build/WalkerBefore.json Build/WalkerAfter.json
+if [ "$ROAD_OK" = "1" ]; then
+  python3 Tools/CI/verify-v15-road-bundle.py "$APP/NativeWorld/V15RoadRuntime"
+fi
+
+args=()
+if [ -d "$APP.dSYM" ]; then
+  args+=(--dsym "$APP.dSYM")
+fi
+python3 Tools/CI/v15-audit-app-evidence.py "$APP" --source-commit "$GITHUB_SHA" \
+  "${args[@]}" \
+  --region Build/NativeWorld/V15RegionalCandidate \
+  --region-receipt Build/RegionalEvidenceReceipt/receipt.json \
+  --require-predictive-v2 --require-installed-region \
+  --region-producer-run 49458105456 \
+  --region-artifact-id 16841158186 --region-receipt-artifact-id 16841087524 \
+  --output-dir Build/ActualAppEvidence
+
+python3 Tools/CI/test-v15-preservation-audit.py | tee Build/ReadinessLogs/preservation-selftest.log
+python3 Tools/CI/test-v15-protection-readiness.py | tee Build/ReadinessLogs/readiness-selftest.log
+python3 Tools/CI/audit-v15-preservation.py . --source-commit "$GITHUB_SHA" \
+  --output Build/PreservationAudit.json | tee Build/ReadinessLogs/preservation-audit.log
+
+xcodebuild -project VeilLinkNYC.xcodeproj -scheme VeilLinkNYC -configuration NativeRC \
+  -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+  NYC_BUILD_COMMIT="$GITHUB_SHA" -showBuildSettings -json > Build/ReleaseSettingsRaw.json
+python3 Tools/CI/v15-release-settings.py Build/ReleaseSettingsRaw.json \
+  --source-commit "$GITHUB_SHA" --configuration NativeRC --platform iphonesimulator \
+  --output Build/ReleaseSettingsAudit.json | tee Build/ReadinessLogs/release-settings.log
+
+python3 Tools/CI/v15-release-equivalent-regression.py --repo . \
+  --source-commit "$GITHUB_SHA" --output Build/ReleaseEquivalentRegression.json \
+  | tee Build/ReadinessLogs/release-regression.log
+
+python3 Tools/CI/v15-protection-readiness.py --repo . --app "$APP" \
+  --app-evidence-dir Build/ActualAppEvidence --source-commit "$GITHUB_SHA" \
+  --preservation Build/PreservationAudit.json \
+  --settings Build/ReleaseSettingsAudit.json \
+  --regression Build/ReleaseEquivalentRegression.json \
+  --output Build/ProtectionReadiness.json | tee Build/ReadinessLogs/protection-readiness.log
