@@ -1,10 +1,15 @@
-# Round 84: P2/P4 verified and ledger committed; final exact-head confirmation rerun
-name: V15 P2 P4 preservation and protection readiness (no IPA)
+# Round 85: S1/S4 package inventory and prepack estimate plus P2/P4 checks (no IPA)
+name: V15 S1 S4 package inventory prepack and P2 P4 readiness (no IPA)
 on:
   push:
     branches: [main]
     paths:
       - 'Tools/CI/audit-v15-preservation.py'
+      - 'Tools/CI/v15-package-input-inventory.py'
+      - 'Tools/CI/test-v15-package-input-inventory.py'
+      - 'Tools/CI/v15-prepack-estimate.py'
+      - 'Tools/CI/test-v15-prepack-estimate.py'
+      - 'Tools/CI/v15-scenes-lock.json'
       - 'Tools/CI/v15-abi-manifest.json'
       - 'Tools/CI/test-v15-preservation-audit.py'
       - 'Tools/CI/v15-protection-readiness.py'
@@ -44,6 +49,8 @@ jobs:
           name: v15-protection-readiness-evidence
           path: |
             Build/ProtectionReadiness.json
+            Build/PackageInputInventory.json
+            Build/PrepackEstimate.json
             Build/PreservationAudit.json
             Build/ReleaseSettingsAudit.json
             Build/ReleaseSettingsRaw.json
