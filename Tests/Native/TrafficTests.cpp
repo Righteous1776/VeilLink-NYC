@@ -3,7 +3,192 @@
 #include <cmath>
 #include <set>
 #include <iostream>
+#include <array>
+#include <algorithm>
+#include <memory>
+namespace {
+using TrafficOwner=std::unique_ptr<NYCTraffic,decltype(&nyc_traffic_destroy)>;
+struct BendFixture {
+    const NYCLane lanes[2]={{-100,0,1,0,100},{30,30,0,1,100}};
+    const NYCLaneLink link{0,1,0,0,30,0,30,0,30,30};
+    // Independent polyline reference, using precisely the documented
+    // 16 samples. Do not use production-private point/clearance helpers.
+    std::array<double,17> x{},z{},arc{};
+    BendFixture(){
+        for(size_t i=0;i<arc.size();++i){
+            const double t=double(i)/16,u=1-t;
+            x[i]=30*(3*u*u*t+3*u*t*t+t*t*t);
+            z[i]=30*t*t*t;
+            if(i)arc[i]=arc[i-1]+std::hypot(x[i]-x[i-1],z[i]-z[i-1]);
+        }
+    }
+    std::pair<double,double> point(double progress)const{
+        progress=std::clamp(progress,0.0,arc.back());
+        const size_t i=std::max(size_t(1),size_t(std::lower_bound(arc.begin(),arc.end(),progress)-arc.begin()));
+        const double f=(progress-arc[i-1])/(arc[i]-arc[i-1]);
+        return {x[i-1]+(x[i]-x[i-1])*f,z[i-1]+(z[i]-z[i-1])*f};
+    }
+    TrafficOwner make(bool fleet=false)const{
+        TrafficOwner traffic(nyc_traffic_create(lanes,2),nyc_traffic_destroy);
+        assert(traffic&&nyc_traffic_set_links(traffic.get(),&link,1));
+        nyc_traffic_enable_fleet(traffic.get(),fleet?1:0);
+        return traffic;
+    }
+};
+NYCTrafficCheckpointCar captureOne(NYCTraffic* t){
+    NYCTrafficCheckpointMeta meta{};
+    NYCTrafficCheckpointCar rows[NYC_TRAFFIC_CAPACITY]{};
+    assert(nyc_traffic_capture(t,&meta,rows,NYC_TRAFFIC_CAPACITY)==1);
+    return rows[0];
+}
+void verifyConnectorYield(){
+    const BendFixture bend;
+    unsigned fixtureCount=0;
+    // Exercise both nominal vehicle speeds, several consecutive sampling
+    // boundaries, and obstacles arriving AFTER connector admission.
+    for(const bool bus:{false,true}){
+        const uint32_t id=bus?12:1;
+        const NYCTrafficCheckpointMeta meta{0,0,0,id+1,0,1};
+        const double nominal=bus?2.5:4;
+        for(const double start:{4.0,12.0,20.0,26.0}){
+            auto yielding=bend.make(bus),lateral=bend.make(bus);
+            const NYCTrafficCheckpointCar saved{0,id,0,0,0,100,nominal,start};
+            assert(nyc_traffic_restore(yielding.get(),&meta,&saved,1));
+            assert(nyc_traffic_restore(lateral.get(),&meta,&saved,1));
+            const double radius=nyc_traffic_vehicle_radius(yielding.get(),id);
+            const double desiredGap=bus?.65:1.7;
+            const auto [ox,oz]=bend.point(start+radius+.35+desiredGap);
+            const NYCDynamicCircle obstacle{float(ox),float(oz),.35f};
+            const NYCDynamicCircle unrelated{float(ox-20),float(oz+20),.35f};
+            const double combined=radius+obstacle.radius;
+            const auto [sx,sz]=bend.point(start);
+            assert(std::hypot(sx-ox,sz-oz)>combined+.15);
+            assert(nyc_traffic_set_obstacles(yielding.get(),&obstacle,1));
+            assert(nyc_traffic_set_obstacles(lateral.get(),&unrelated,1));
+            nyc_traffic_step(yielding.get(),0,0,.1);
+            nyc_traffic_step(lateral.get(),0,0,.1);
+            auto stopped=captureOne(yielding.get()),control=captureOne(lateral.get());
+            assert(stopped.link==0&&control.link==0);
+            assert(stopped.speed<nominal&&stopped.speed>0);
+            assert(std::abs(control.speed-nominal)<1e-8);
+            assert(stopped.progress<control.progress);
+            // Independently sample the swept travelled arc at 1 cm, not
+            // just the endpoint; all positions must clear the footprint.
+            double previous=start;
+            for(int tick=0;tick<120;++tick){
+                const auto row=captureOne(yielding.get());
+                assert(row.id==id&&row.link==0&&row.progress>=previous-1e-9);
+                assert(row.progress-previous<=nominal*.1+1e-8);
+                const double length=row.progress-previous;
+                const int steps=std::max(1,int(std::ceil(length/.01)));
+                for(int j=0;j<=steps;++j){
+                    const auto [px,pz]=bend.point(previous+length*j/steps);
+                    assert(std::hypot(px-obstacle.x,pz-obstacle.z)>=combined-1e-6);
+                }
+                previous=row.progress;
+                nyc_traffic_step(yielding.get(),0,0,.1);
+            }
+            stopped=captureOne(yielding.get());
+            assert(stopped.speed<1e-8&&stopped.progress>start&&stopped.progress<start+radius+.35+desiredGap);
+            assert(nyc_traffic_completed_turns(yielding.get())==0);
+            // Restore exact blocked state, resume both owners from the
+            // same inputs and compare real actor positions/identity.
+            NYCTrafficCheckpointMeta heldMeta{};
+            NYCTrafficCheckpointCar heldRows[NYC_TRAFFIC_CAPACITY]{};
+            assert(nyc_traffic_capture(yielding.get(),&heldMeta,heldRows,NYC_TRAFFIC_CAPACITY)==1);
+            auto replay=bend.make(bus);
+            assert(nyc_traffic_restore(replay.get(),&heldMeta,heldRows,1));
+            assert(nyc_traffic_set_obstacles(replay.get(),&obstacle,1));
+            for(int tick=0;tick<4;++tick){
+                nyc_traffic_step(replay.get(),0,0,.1);
+                nyc_traffic_step(yielding.get(),0,0,.1);
+                assert(std::abs(captureOne(replay.get()).progress-captureOne(yielding.get()).progress)<1e-9);
+            }
+            assert(nyc_traffic_set_obstacles(replay.get(),nullptr,0));
+            assert(nyc_traffic_set_obstacles(yielding.get(),nullptr,0));
+            for(int tick=0;tick<300;++tick){
+                nyc_traffic_step(replay.get(),0,0,.1);
+                nyc_traffic_step(yielding.get(),0,0,.1);
+                const auto a=captureOne(replay.get()),b=captureOne(yielding.get());
+                assert(a.id==b.id&&a.link==b.link&&a.lane==b.lane);
+                assert(std::abs(a.s-b.s)<1e-9&&std::abs(a.progress-b.progress)<1e-9);
+                if(a.link<0)break;
+            }
+            assert(nyc_traffic_completed_turns(yielding.get())==1);
+            assert(captureOne(yielding.get()).lane==1);
+            assert(nyc_traffic_completed_turns(replay.get())==1);
+            ++fixtureCount;
+        }
+    }
+    // V14/V15 historical bus admission could save 4 m/s at progress
+    // zero. Restore it on the same connector without exceeding the old
+    // 2.5 m/s bus motion cap or rewriting the checkpoint schema.
+    auto legacyBus=bend.make(true);
+    const NYCTrafficCheckpointMeta legacyMeta{0,0,0,13,0,1};
+    const NYCTrafficCheckpointCar legacyRow{0,12,0,0,0,100,4,0};
+    assert(nyc_traffic_restore(legacyBus.get(),&legacyMeta,&legacyRow,1));
+    nyc_traffic_step(legacyBus.get(),0,0,.1);
+    const auto busRow=captureOne(legacyBus.get());
+    assert(busRow.link==0&&busRow.id==12&&busRow.speed<=2.5&&busRow.progress<=.25);
+    std::cout<<"V15_CONNECTOR_YIELD PASS fixtures="<<fixtureCount<<" arcSweep=true replay=true resume=true\n";
+}
+void verifyConnectorFollowing(){
+    const BendFixture bend;
+    auto traffic=bend.make();
+    const NYCTrafficCheckpointMeta meta{0,0,0,3,0,2};
+    // The leading actor already owns the connector; the follower is still
+    // on the inbound lane. A new pedestrian stops the leading vehicle.
+    const NYCTrafficCheckpointCar rows[]={{0,1,0,0,0,100,0,1},{1,2,0,0,-1,89,5,0}};
+    assert(nyc_traffic_restore(traffic.get(),&meta,rows,2));
+    const auto [x,z]=bend.point(3.45);
+    const NYCDynamicCircle player{float(x),float(z),.35f};
+    assert(nyc_traffic_set_obstacles(traffic.get(),&player,1));
+    for(int tick=0;tick<100;++tick){
+        nyc_traffic_step(traffic.get(),0,0,.1);
+        NYCTrafficPose poses[NYC_TRAFFIC_CAPACITY]{};
+        assert(nyc_traffic_copy(traffic.get(),poses,NYC_TRAFFIC_CAPACITY)==2);
+        assert(poses[0].id==1&&poses[1].id==2);
+        assert(poses[1].lane==0);
+        assert(std::hypot(poses[0].x-poses[1].x,poses[0].z-poses[1].z)>=8.999);
+    }
+    NYCTrafficCheckpointMeta heldMeta{};
+    NYCTrafficCheckpointCar held[NYC_TRAFFIC_CAPACITY]{};
+    assert(nyc_traffic_capture(traffic.get(),&heldMeta,held,NYC_TRAFFIC_CAPACITY)==2);
+    assert(held[0].link==0&&held[1].link==-1&&held[1].speed<.01);
+    assert(held[1].s>89&&held[1].s<93);
+    assert(nyc_traffic_set_obstacles(traffic.get(),nullptr,0));
+    for(int tick=0;tick<400;++tick)nyc_traffic_step(traffic.get(),0,0,.1);
+    assert(nyc_traffic_completed_turns(traffic.get())==2);
+    assert(nyc_traffic_stats(traffic.get()).active==2);
+    std::cout<<"V15_CONNECTOR_FOLLOWING PASS stopGap=true retainedOwner=true bothResume=true\n";
+}
+void verifyCrossingAnticipation(){
+    const NYCLane lanes[]={{-150,10,1,0,300}};
+    TrafficOwner crossing(nyc_traffic_create(lanes,1),nyc_traffic_destroy),
+        lateral(nyc_traffic_create(lanes,1),nyc_traffic_destroy);
+    assert(crossing&&lateral);
+    const NYCTrafficCheckpointMeta meta{0,0,0,2,0,1};
+    const NYCTrafficCheckpointCar car{0,1,0,0,-1,140,8,0};
+    assert(nyc_traffic_restore(crossing.get(),&meta,&car,1));
+    assert(nyc_traffic_restore(lateral.get(),&meta,&car,1));
+    assert(nyc_traffic_try_crossing(crossing.get(),0,5,0,15));
+    assert(nyc_traffic_try_crossing(lateral.get(),0,20,0,30));
+    nyc_traffic_step(crossing.get(),0,10,.1);
+    nyc_traffic_step(lateral.get(),0,10,.1);
+    assert(captureOne(crossing.get()).speed<8);
+    assert(captureOne(lateral.get()).speed>8);
+    for(int tick=0;tick<200;++tick)nyc_traffic_step(crossing.get(),0,10,.1);
+    const auto held=captureOne(crossing.get());
+    assert(held.s>146.9&&held.s<147.2&&held.speed<.01);
+    assert(nyc_traffic_crossing_count(crossing.get())==1);
+    nyc_traffic_clear_crossings(crossing.get());
+    for(int tick=0;tick<80;++tick)nyc_traffic_step(crossing.get(),0,10,.1);
+    assert(captureOne(crossing.get()).s>150);
+    std::cout<<"V15_CROSSING_ANTICIPATION PASS liveLease=true lateralControl=true\n";
+}
+}
 int main(){
+    verifyConnectorYield();verifyConnectorFollowing();verifyCrossingAnticipation();
     const NYCLane lanes[]={{-150,10,1,0,300},{-150,30,1,0,300},{850,10,1,0,300}};
     auto*t=nyc_traffic_create(lanes,3);assert(t);
     NYCTrafficPose poses[NYC_TRAFFIC_CAPACITY];

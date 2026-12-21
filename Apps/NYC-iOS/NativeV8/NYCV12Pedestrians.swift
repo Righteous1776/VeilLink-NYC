@@ -328,6 +328,7 @@ final class V12PedestrianSimulation {
     private(set) var reservationChecks:UInt64=0
     private(set) var reservationConflicts:UInt64=0
     private(set) var headOnYields:UInt64=0
+    private(set) var junctionYields:UInt64=0
     private(set) var spawned=0
     private(set) var retired=0
     private(set) var transitions=0
@@ -866,43 +867,55 @@ final class V12PedestrianSimulation {
             if approachingPlayer || approachingParked || !blocked.isEmpty ||
                 !reservations.reserve(motion) {
                 p.speed=0
-                // A fixed directed sidewalk can deadlock in a head-on pair.
-                // Only the higher identity yields, only on an explicitly
-                // linked exact reverse sidewalk, and only when its real
-                // retreat passes the original player/parked and movement
-                // reservations. A crossing or approximate reverse is never
-                // eligible. Route ownership changes at the same position,
-                // then a normal bounded displacement happens on that route.
+                // Fixed sidewalk tracks can deadlock head-on or at an
+                // exact shared corner. Only the higher stable ID may yield,
+                // on an explicitly linked exact reverse; crossing ownership
+                // and same-direction following are never reversed.
                 if !approachingPlayer,!approachingParked,r.spawnable,!r.crossing,
                    let reverse=r.links.first(where:{index in
                        let n=routes[index]
                        return n.spawnable && !n.crossing &&
                            n.ax==r.bx && n.az==r.bz && n.bx==r.ax && n.bz==r.az
-                   }),
-                   blocked.contains(where:{j in
-                       guard oldRoutes[j]==reverse,old[j].id<p.id else{return false}
-                       let dx=old[j].x-point.x,dz=old[j].z-point.z
-                       return dx*(r.bx-r.ax)+dz*(r.bz-r.az)>0
                    }){
-                    var retreat=p
-                    retreat.route=reverse
-                    let n=routes[reverse],offset=max(0,min(n.length,n.length-p.s))
-                    retreat.s=min(n.length,offset+preferred*elapsed)
-                    let moved=retreat.s-offset
-                    let q=pose(retreat)
-                    let retreatMotion=V15PedestrianTickReservations.Movement(
-                        actor:p.id,start:start,end:SIMD2(q.x,q.z))
-                    let playerBlocked=playerRadius>0 &&
-                        hypot(q.x-x,q.z-z)<playerRadius+0.55 &&
-                        hypot(q.x-x,q.z-z)<hypot(point.x-x,point.z-z)
-                    let parkedBlocked=parkedObstacles.contains{
-                        $0.approaches(q.x,q.z,fromX:point.x,fromZ:point.z)
+                    let headOn=blocked.contains{j in
+                        guard oldRoutes[j]==reverse,old[j].id<p.id else{return false}
+                        let dx=old[j].x-point.x,dz=old[j].z-point.z
+                        return dx*(r.bx-r.ax)+dz*(r.bz-r.az)>0
                     }
-                    if moved>1e-8,!playerBlocked,!parkedBlocked,
-                       blockingNeighbors(retreatMotion).isEmpty,reservations.reserve(retreatMotion){
-                        retreat.speed=moved/elapsed;retreat.distance+=moved
-                        retreat.visits &+= 1;retreat.itinerary=nil
-                        p=retreat;transitions+=1;headOnYields &+= 1
+                    let corner = !headOn && r.length-p.s<=1.25 && blocked.contains{j in
+                        guard old[j].id<p.id,oldRoutes[j] != p.route,oldRoutes[j] != reverse else{return false}
+                        let incoming=routes[oldRoutes[j]]
+                        guard incoming.spawnable,!incoming.crossing,
+                              incoming.bx==r.bx,incoming.bz==r.bz,
+                              hypot(old[j].x-incoming.bx,old[j].z-incoming.bz)<=1.25 else{return false}
+                        // A real shared corner, not a queue on coincident
+                        // or parallel same-direction route geometry.
+                        let alignment=((r.bx-r.ax)*(incoming.bx-incoming.ax) +
+                            (r.bz-r.az)*(incoming.bz-incoming.az))/(r.length*incoming.length)
+                        return alignment<0.85
+                    }
+                    if headOn || corner{
+                        var retreat=p
+                        retreat.route=reverse
+                        let n=routes[reverse],offset=max(0,min(n.length,n.length-p.s))
+                        retreat.s=min(n.length,offset+preferred*elapsed)
+                        let moved=retreat.s-offset
+                        let q=pose(retreat)
+                        let retreatMotion=V15PedestrianTickReservations.Movement(
+                            actor:p.id,start:start,end:SIMD2(q.x,q.z))
+                        let playerBlocked=playerRadius>0 &&
+                            hypot(q.x-x,q.z-z)<playerRadius+0.55 &&
+                            hypot(q.x-x,q.z-z)<hypot(point.x-x,point.z-z)
+                        let parkedBlocked=parkedObstacles.contains{
+                            $0.approaches(q.x,q.z,fromX:point.x,fromZ:point.z)
+                        }
+                        if moved>1e-8,!playerBlocked,!parkedBlocked,
+                           blockingNeighbors(retreatMotion).isEmpty,reservations.reserve(retreatMotion){
+                            retreat.speed=moved/elapsed;retreat.distance+=moved
+                            retreat.visits &+= 1;retreat.itinerary=nil
+                            p=retreat;transitions+=1
+                            if headOn{headOnYields &+= 1}else{junctionYields &+= 1}
+                        }
                     }
                 }
             } else {
@@ -925,9 +938,13 @@ final class V12PedestrianSimulation {
                     let n=routes[next]
                     let transfer=V15PedestrianTickReservations.Movement(
                         actor:p.id,start:start,end:SIMD2(n.ax,n.az))
+                    let transferPlayerBlocked=playerRadius>0 &&
+                        hypot(n.ax-x,n.az-z)<playerRadius+0.55 &&
+                        hypot(n.ax-x,n.az-z)<hypot(px-x,pz-z)
                     let blockedTransfer=occupied(n.ax,n.az,p.id) ||
+                        !blockingNeighbors(transfer).isEmpty ||
                         !reservations.permits(transfer)
-                    if blockedTransfer || parkedObstacles.contains(where:{$0.approaches(n.ax,n.az,fromX:px,fromZ:pz)}){p.speed=0}
+                    if blockedTransfer || transferPlayerBlocked || parkedObstacles.contains(where:{$0.approaches(n.ax,n.az,fromX:px,fromZ:pz)}){p.speed=0}
                     else if n.crossing {
                         // No opposing pedestrians on the same directed track pair.
                         let opposing=people.contains{q in

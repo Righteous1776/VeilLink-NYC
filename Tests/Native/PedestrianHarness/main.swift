@@ -824,3 +824,72 @@ do {
     check(gap>=0.65-1e-8 && repair.headOnYields==0,"same-direction overlap resolves without turnaround")
     print("V15_PEDESTRIAN_HEAD_ON PASS exact reverse, bounded retreat, replay, obstruction, crossing exclusion and overlap recovery")
 }
+
+do {
+    // Two exact authored sidewalk endpoints meet at a shared corner.
+    // The initial centers are clear, but both full forward steps conflict.
+    // The higher identity must yield with actual bounded retreat, rather
+    // than freeze both actors or invent a crossing/position.
+    let corner:[[Double]]=[
+        [-10,0,0,0,1,1],[0,0,-10,0,1,0],
+        [0,-10,0,0,1,3],[0,0,0,-10,1,2]
+    ]
+    let state=V12PedestrianCheckpoint(people:[
+        .init(id:1,route:0,s:9.54,speed:0,distance:0,visits:0,deferred:0),
+        .init(id:2,route:2,s:9.54,speed:0,distance:0,visits:0,deferred:0)
+    ],nextID:3,tick:0)
+    let walk=try V12PedestrianSimulation(rows:corner)
+    check(walk.restore(state),"corner fixture restore")
+    var leases=0
+    walk.advance(x:4,z:4,dt:0.1,target:0,reserveCrossing:{_ in leases+=1;return true})
+    check(walk.junctionYields==1 && walk.headOnYields==0,"exact corner yield")
+    let redirected=walk.capture()
+    check(redirected.people[0].route==0 && redirected.people[1].route==3,"only higher ID acquires reverse track")
+    check(walk.poses[1].z < -0.46 && walk.poses[1].distance>0 && walk.poses[1].distance<=0.15,"real corner retreat")
+    let replay=try V12PedestrianSimulation(rows:corner)
+    check(replay.restore(redirected),"corner checkpoint remains valid")
+    for _ in 0..<35{
+        walk.advance(x:4,z:4,dt:0.1,target:0)
+        replay.advance(x:4,z:4,dt:0.1,target:0)
+        check(walk.capture()==replay.capture(),"corner deterministic replay")
+        check(walk.poses.count==2 && walk.poses.map{$0.id}==[1,2],"no identity replacement")
+        check(hypot(walk.poses[0].x-walk.poses[1].x,walk.poses[0].z-walk.poses[1].z)>=0.65-1e-8,"corner minimum spacing")
+    }
+    check(walk.poses.allSatisfy{$0.distance>2} && walk.junctionYields==1,"both actors continue")
+    check(leases==0 && walk.crossingCount==0 && walk.spawned==0 && walk.retired==0,"no unrelated side effects")
+    let blockedByPlayer=try V12PedestrianSimulation(rows:corner)
+    check(blockedByPlayer.restore(state),"player corner fixture")
+    blockedByPlayer.advance(x:0,z:-1.2,dt:0.1,target:0,playerRadius:0.35)
+    check(blockedByPlayer.junctionYields==0 && blockedByPlayer.capture().people[1].route==2,"no retreat toward player")
+    let blockedByParked=try V12PedestrianSimulation(rows:corner)
+    check(blockedByParked.restore(state),"parked corner fixture")
+    blockedByParked.advance(x:4,z:4,dt:0.1,target:0,parkedObstacles:[.init(x:0,z:-1.2,radius:0.35)])
+    check(blockedByParked.junctionYields==0 && blockedByParked.capture().people[1].route==2,"no retreat toward parked footprint")
+    // A nearby but nonidentical authored corner must not grant this
+    // exact-corner reversal. Normal link validation still accepts it.
+    let separate:[[Double]]=[
+        [-10,0,0,0,1,1],[0,0,-10,0,1,0],
+        [0.02,-10,0.02,0,1,3],[0.02,0,0.02,-10,1,2]
+    ]
+    let unrelated=try V12PedestrianSimulation(rows:separate)
+    check(unrelated.restore(state),"separate sidewalk fixture")
+    unrelated.advance(x:4,z:4,dt:0.1,target:0)
+    check(unrelated.junctionYields==0,"no invented shared topology")
+    print("V15_PEDESTRIAN_CORNER_YIELD PASS exactCorner=true deterministic=true realRetreat=true blockedFootprint=true")
+}
+
+do{
+    // Original route links permit at most 5 cm of authored endpoint
+    // mismatch. That final short transfer must also obey player clearance.
+    let rows:[[Double]]=[[-10,0,0,0,1,1],[0.04,0,-10,0,1,0]]
+    let walk=try V12PedestrianSimulation(rows:rows)
+    let initial=V12PedestrianCheckpoint(people:[
+        .init(id:1,route:0,s:10,speed:0,distance:0,visits:0,deferred:0)
+    ],nextID:2,tick:0)
+    check(walk.restore(initial),"small transfer fixture")
+    walk.advance(x:0.92,z:0,dt:0.1,target:0,playerRadius:0.35)
+    check(walk.capture().people.first?.route==0 && walk.poses[0].x==0,"blocked endpoint mismatch does not enter player footprint")
+    walk.advance(x:4,z:4,dt:0.1,target:0)
+    check(walk.capture().people.first?.route==1,"cleared endpoint transfer resumes")
+    print("V15_PEDESTRIAN_TRANSFER_GUARD PASS actualEndpoint=true playerClearance=true")
+}

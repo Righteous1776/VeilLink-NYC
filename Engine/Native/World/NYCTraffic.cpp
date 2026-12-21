@@ -207,6 +207,20 @@ struct NYCTraffic {
         };
         return slab(x,nx-x,r.minX,r.maxX)&&slab(z,nz-z,r.minZ,r.maxZ)?lo:2.0;
     }
+    // Sweep a point against a combined footprint. This is deliberately
+    // also used for a connector's upstream follower: once the lead car
+    // leaves the straight lane it remains a physical obstacle.
+    static double circleFraction(double x,double z,double nx,double nz,double cx,double cz,double radius){
+        const double dx=nx-x,dz=nz-z,a=dx*dx+dz*dz;
+        if(a<=1e-12)return 1;
+        const double ox=x-cx,oz=z-cz,b=ox*dx+oz*dz,c=ox*ox+oz*oz-radius*radius;
+        if(c<=0)return b<0?0.0:1.0; // permit escape, never deepen an existing overlap
+        if(b>=0)return 1;
+        const double disc=b*b-a*c;
+        if(disc<0)return 1;
+        const double enter=(-b-std::sqrt(disc))/a;
+        return enter<=1?std::max(0.0,enter-.02/std::sqrt(a)):1.0;
+    }
     // Clip a single tick's displacement against copied dynamic footprints.
     // An already-overlapping vehicle may escape outward, never move deeper.
     double clearFraction(double x,double z,double nx,double nz,double radius=2.2,bool includeCrossings=true) const {
@@ -215,14 +229,7 @@ struct NYCTraffic {
         double fraction=1;
         for(uint32_t i=0;i<obstacleCount;++i){
             const auto&o=obstacles[i];
-            const double ox=x-o.x,oz=z-o.z,r=o.radius+radius;
-            const double b=ox*dx+oz*dz,c=ox*ox+oz*oz-r*r;
-            if(c<=0){if(b<0)fraction=0;continue;}
-            if(b>=0)continue;
-            const double disc=b*b-a*c;
-            if(disc<0)continue;
-            const double enter=(-b-std::sqrt(disc))/a;
-            if(enter<=1)fraction=std::min(fraction,std::max(0.0,enter-.02/std::sqrt(a)));
+            fraction=std::min(fraction,circleFraction(x,z,nx,nz,o.x,o.z,o.radius+radius));
         }
         if(includeCrossings)for(size_t i=0;i<crossingCount;++i){
             auto box=crossings[i];const double extra=std::max(0.0,radius-2.2);
@@ -231,6 +238,55 @@ struct NYCTraffic {
             if(enter<=1)fraction=std::min(fraction,std::max(0.0,enter-.02/std::sqrt(a)));
         }
         return fraction;
+    }
+    // Every moving connector uses the same 16-segment arc-length path
+    // as pose(). A single start/end chord can miss an intervening bend.
+    // The loop never traverses beyond the candidate distance or 16 segments.
+    double curveClearDistance(const Curve& curve,double from,double requested,double radius) const{
+        const double start=std::clamp(from,0.0,curve.length);
+        const double end=std::min(curve.length,start+std::max(0.0,requested));
+        if(end<=start)return 0;
+        if(obstacleCount==0&&crossingCount==0)return end-start;
+        double progress=start;
+        for(size_t i=1;i<curve.distance.size()&&progress<end;++i){
+            const double a=curve.distance[i-1],b=curve.distance[i];
+            if(b<=progress||b<=a)continue; // degenerate sampling segment
+            const double target=std::min(end,b);
+            const double t0=std::clamp((progress-a)/(b-a),0.0,1.0);
+            const double t1=std::clamp((target-a)/(b-a),0.0,1.0);
+            const double dx=curve.xs[i]-curve.xs[i-1],dz=curve.zs[i]-curve.zs[i-1];
+            const double x=curve.xs[i-1]+dx*t0,z=curve.zs[i-1]+dz*t0;
+            const double nx=curve.xs[i-1]+dx*t1,nz=curve.zs[i-1]+dz*t1;
+            const double fraction=clearFraction(x,z,nx,nz,radius);
+            if(fraction<1)return progress-start+(target-progress)*fraction;
+            progress=target;
+        }
+        return progress-start;
+    }
+    double connectorSpeed(uint32_t id) const{return kind(id)==3?2.5:4.0;}
+    double braking(uint32_t id) const{return kind(id)==3?2.0:3.0;}
+    // Synchronous movement retains the beginning-of-tick pose of any
+    // connector leader. The path distance prevents tailgating; the exact
+    // swept circle also protects tighter turns where arc length alone
+    // overstates physical separation.
+    double followingGap(const Car& car,const NYCLane& lane,double gap) const{
+        const double remaining=std::max(0.0,double(lane.length)-car.s);
+        const double x=lane.x+lane.dx*car.s,z=lane.z+lane.dz*car.s;
+        for(const auto& lead:cars){
+            if(!lead.used||lead.id==car.id||lead.lane!=car.lane)continue;
+            if(lead.link<0){
+                if(lead.s>car.s)gap=std::min(gap,std::max(0.0,lead.s-car.s-this->gap(car.id,lead.id)));
+                if(gap<=0)return 0;
+                continue;
+            }
+            const double separation=this->gap(car.id,lead.id);
+            gap=std::min(gap,std::max(0.0,remaining+lead.progress-separation));
+            if(gap<=0)return 0;
+            const auto p=pose(lead);
+            const double fraction=circleFraction(x,z,x+lane.dx*gap,z+lane.dz*gap,p.x,p.z,separation);
+            gap*=fraction;
+        }
+        return gap;
     }
     bool vacant(double x,double z,double radius=2.2) const {
         for(uint32_t i=0;i<obstacleCount;++i)
@@ -290,8 +346,7 @@ struct NYCTraffic {
             const auto light=signal(c.lane);
             const bool stop=outgoing[c.lane].empty()||light==NYC_SIGNAL_RED||light==NYC_SIGNAL_AMBER;
             double gap=std::max(0.0,double(l.length)-(stop?radius(c.id)+.3:0.0)-c.s);
-            for(const auto&o:cars)if(o.used&&o.link<0&&o.lane==c.lane&&o.s>c.s)
-                gap=std::min(gap,std::max(0.0,o.s-c.s-this->gap(c.id,o.id)));
+            gap=followingGap(c,l,gap);
             if(kind(c.id)==3&&trip.stopLane!=c.lane){
                 const double stopAt=busStop(c.lane);
                 if(stopAt>=0){
@@ -301,19 +356,19 @@ struct NYCTraffic {
                     }else gap=std::min(gap,std::max(0.0,stopAt-c.s));
                 }
             }
-            const double braking=kind(c.id)==3?2.0:3.0;
+            const double brake=braking(c.id);
             const auto p=pose(c);
-            // Anticipate the already validated player/parked footprint over
-            // the bounded braking horizon, rather than waiting for the next
+            // Anticipate validated player/parked footprints and live crossing
+            // corridors over the braking horizon, rather than waiting for the next
             // 100 ms displacement to intersect it. Preserve crossing lease
             // admission and the final swept collision guard independently.
-            if(obstacleCount>0 && gap>0){
+            if((obstacleCount>0||crossingCount>0) && gap>0){
                 const double referenceSpeed=std::max(c.v,limit(c.id));
-                const double horizon=std::min(gap,referenceSpeed*referenceSpeed/(2.0*braking)+referenceSpeed*.1);
-                const double fraction=clearFraction(p.x,p.z,p.x+l.dx*horizon,p.z+l.dz*horizon,radius(c.id),false);
+                const double horizon=std::min(gap,referenceSpeed*referenceSpeed/(2.0*brake)+referenceSpeed*.1);
+                const double fraction=clearFraction(p.x,p.z,p.x+l.dx*horizon,p.z+l.dz*horizon,radius(c.id));
                 if(fraction<1.0)gap=std::min(gap,horizon*fraction);
             }
-            const double desired=std::min(limit(c.id),std::sqrt(2.0*braking*gap));
+            const double desired=std::min(limit(c.id),std::sqrt(2.0*brake*gap));
             velocities[i]=std::clamp(desired,c.v-.45,c.v+accelerate(c.id));
             advances[i]=std::min(gap,std::max(0.0,velocities[i])*.1);
             advances[i]*=clearFraction(p.x,p.z,p.x+l.dx*advances[i],p.z+l.dz*advances[i],radius(c.id));
@@ -323,10 +378,21 @@ struct NYCTraffic {
         // Disjoint junctions can proceed concurrently. This remains conservative.
         for(auto&c:cars)if(c.used&&c.link>=0){
             const auto&curve=curves[size_t(c.link)];
-            const auto start=pose(c);
-            auto next=c;next.progress=std::min(curve.length,c.progress+(kind(c.id)==3?.25:.4));
-            const auto end=pose(next);
-            const double delta=(next.progress-c.progress)*clearFraction(start.x,start.z,end.x,end.z,radius(c.id));
+            const double limit=connectorSpeed(c.id),brake=braking(c.id);
+            const double remaining=std::max(0.0,curve.length-c.progress);
+            double desired=limit;
+            if((obstacleCount>0||crossingCount>0)&&remaining>0){
+                const double reference=std::max(c.v,limit);
+                const double horizon=std::min(remaining,reference*reference/(2.0*brake)+reference*.1);
+                const double clear=curveClearDistance(curve,c.progress,horizon,radius(c.id));
+                if(clear<horizon-1e-9)desired=std::min(limit,std::sqrt(2.0*brake*clear));
+            }
+            // Legacy checkpoints may hold 4 m/s on bus admission. Preserve
+            // the original 2.5 m/s bus connector ceiling after restoration.
+            const double previous=std::min(c.v,limit);
+            const double speed=std::clamp(desired,std::max(0.0,previous-.45),std::min(limit,previous+accelerate(c.id)));
+            const double requested=std::min(remaining,speed*.1);
+            const double delta=curveClearDistance(curve,c.progress,requested,radius(c.id));
             c.progress+=delta;c.v=delta*10;
             if(c.progress>=curve.length-1e-6){
                 c.lane=curve.link.to;c.s=0;c.link=-1;c.progress=0;++turns;
@@ -406,7 +472,7 @@ struct NYCTraffic {
                     }
                     if(clear){
                         --laneLoad[c.lane];++laneLoad[curve.link.to];
-                        c.link=int(k);c.progress=0;c.v=4;admitted=true;
+                        c.link=int(k);c.progress=0;c.v=std::min(c.v,connectorSpeed(c.id));admitted=true;
                         if(k!=options[offset])++stats.congestionChoices;
                         break;
                     }
