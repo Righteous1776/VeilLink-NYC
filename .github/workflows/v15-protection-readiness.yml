@@ -1,3 +1,4 @@
+# Round 84: P4 diagnostic anchors for Swift small strings; exact evidence rerun
 name: V15 P2 P4 preservation and protection readiness (no IPA)
 on:
   push:
