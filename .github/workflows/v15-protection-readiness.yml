@@ -2,6 +2,7 @@
 # Remediation exact-head trigger uses a fresh serialized group suffix so the
 # completed run does not leave a stale pending concurrency entry. Historical
 # runs and artifacts remain untouched; cancel-in-progress stays false.
+# 2026-12-22 retry after GitHub hosted macOS arm64 runner acquisition outage.
 name: V15 S1 S4 package inventory prepack and P2 P4 readiness (no IPA)
 on:
   push:
