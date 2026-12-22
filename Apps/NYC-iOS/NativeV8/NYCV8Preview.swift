@@ -19,10 +19,15 @@ final class NYCV8PreviewModel: ObservableObject {
     fileprivate var resumeStartup:(()->Void)?
     private var pendingRecovery:UUID?
     func requestRestart(resume:Bool,automatic:Bool=false,
+                        expectedFault:V8RuntimeJournal.RuntimeFaultReceipt?=nil,
                         perform:@escaping(Bool,V12CheckpointStore.RecoveryHandoff?)->Void){
         guard !retiring else{return}
         guard Self.candidateEnabled else{perform(resume,nil);return}
         guard let retireSession else{status="FAIL: runtime owner unavailable; relaunch app";return}
+        if let expectedFault,(!automatic || journal.terminalRecoveryFault() != expectedFault){
+            journal.record("scope","automatic recovery invalidated before retirement: terminal receipt changed")
+            return
+        }
         // Capture the exact record before retirement. Only the disk lane may
         // validate it; neither the foreground poll nor the successor rereads it.
         let expected = automatic ? recoveryRecord(epoch:journal.scope()) : nil
@@ -162,11 +167,23 @@ final class NYCV8PreviewModel: ObservableObject {
     let continuation:V12CheckpointState?
     private static let journalKey="NYC.V8.journal.v1"
     private static let ownerKey="NYC.V8.journal.owner"
+    // Same-session disk readback does not by itself prove the current
+    // mobility owner is represented (e.g. a seated external rail owner).
+    // Retain identity of only the latest eligible submitted checkpoint.
+    private var lastRecoverySubmission:(epoch:UInt64,frame:UInt64,fence:V15MobilityCheckpointFence)?
     private func recoveryRecord(epoch:UInt64?=nil)->V12CheckpointRecord?{
         guard Self.candidateEnabled,let r=Self.v3.cachedReadback(),r.session==journal.session,
               r.build==(Bundle.main.object(forInfoDictionaryKey:"NYCBuildCommit") as? String ?? ""),
               epoch.map({r.epoch==$0}) ?? true,r.state.valid,
               r.state.actors != nil,r.state.motion != nil else{return nil}
+        if let fault=journal.terminalRecoveryFault(),
+           fault.domain == .noDraw || fault.domain == .noSubmission {
+            guard let boundary=journal.starvationRecoveryFence(),
+                  boundary.accepts(epoch:r.epoch,frame:r.frameID,tick:r.state.tick) else{return nil}
+            lock.lock();defer{lock.unlock()}
+            guard let submitted=lastRecoverySubmission,submitted.epoch==r.epoch,
+                  submitted.frame==r.frameID,mobility.checkpointFence.accepts(submitted.fence) else{return nil}
+        }
         return r
     }
     func hasRecoveryCheckpoint(epoch:UInt64?=nil)->Bool{
@@ -240,6 +257,9 @@ final class NYCV8PreviewModel: ObservableObject {
         }
         lock.lock();defer{lock.unlock()}
         guard mobility.checkpointFence.accepts(mobilityFence) else{return}
+        if state.valid && (lastRecoverySubmission.map({receipt.id>$0.frame}) ?? true){
+            lastRecoverySubmission=(receipt.epoch,receipt.id,mobility.checkpointFence)
+        }
         Self.v3.submit(session:journal.session,epoch:receipt.epoch,frameID:receipt.id,state:state)
     }
     func lifecycle(active:Bool) {
@@ -2139,17 +2159,17 @@ private struct NYCV8SessionScreen: View {
             #endif
             let healthy = !paused && model.journal.consumeRecoveryProgress(now:healthNow,requiresDisplay:requiresDisplay)
             recovery.sample(now:healthNow,active:!paused,healthy:healthy)
-            let resumeRecovery=model.journal.eligibleForRecovery()
+            let terminalRecovery=model.journal.terminalRecoveryFault()
             let presentationRecovery=model.journal.presentationRecoveryEligible(now:healthNow)
             if V12RuntimeComposition.candidateEnabled,!paused,!model.retiring,
-               (resumeRecovery || presentationRecovery),
-               recovery.claim(active:true,eligible:(resumeRecovery || presentationRecovery),
+               (terminalRecovery != nil || presentationRecovery),
+               recovery.claim(active:true,eligible:(terminalRecovery != nil || presentationRecovery),
                               checkpoint:model.hasRecoveryCheckpoint(epoch:model.journal.scope()),headroom:UInt64(os_proc_available_memory())){
                 resetInput(cancel:true)
-                let cause=presentationRecovery && !resumeRecovery ? "persistent presentation gap":"resume proof"
+                let cause=terminalRecovery?.domain.rawValue ?? "persistent presentation gap"
                 model.journal.record("scope","bounded automatic recovery attempt \(recovery.count) cause=\(cause)")
                 model.persist()
-                model.requestRestart(resume:true,automatic:true,perform:restart)
+                model.requestRestart(resume:true,automatic:true,expectedFault:terminalRecovery,perform:restart)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)){_ in model.requestTrim()}

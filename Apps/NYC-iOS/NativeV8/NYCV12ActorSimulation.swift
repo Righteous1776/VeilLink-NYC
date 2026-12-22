@@ -375,9 +375,9 @@ final class V12ActorSimulation {
         return (p.itineraryExpanded,p.itineraryDiscovered,activities.count,counts,
                 p.civilianEvents.totals,p.civilianEvents.consistent(with:activities))
     }
-    var pedestrianSeparationMetrics:(checks:UInt64,conflicts:UInt64,headOnYields:UInt64,junctionYields:UInt64){
-        guard let p=assets?.pedestrians else{return (0,0,0,0)}
-        return (p.reservationChecks,p.reservationConflicts,p.headOnYields,p.junctionYields)
+    var pedestrianSeparationMetrics:(checks:UInt64,conflicts:UInt64,headOnYields:UInt64,junctionYields:UInt64,followingLimited:UInt64,followingHeld:UInt64){
+        guard let p=assets?.pedestrians else{return (0,0,0,0,0,0)}
+        return (p.reservationChecks,p.reservationConflicts,p.headOnYields,p.junctionYields,p.followingLimited,p.followingHeld)
     }
     var crossingMetrics:(active:Int,entries:UInt64,waits:UInt64) {
         guard let p=assets?.pedestrians else{return (0,0,0)}

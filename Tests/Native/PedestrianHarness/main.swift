@@ -940,3 +940,84 @@ do{
     }
     print("V15_PEDESTRIAN_PARKED_SWEEP PASS parkedSlots=9 playerAndParkedSweep=true legacyEscape=true")
 }
+
+do{
+    // Same-route following is an ordinary bounded movement, never a
+    // reversal or a newly invented connector. Use the unchanged authored
+    // spacing and verify the partial step against an independent reference.
+    let routes:[[Double]]=[[-40,0,40,0,1,1],[40,0,-40,0,1,0]]
+    let initial=V12PedestrianCheckpoint(people:[
+        .init(id:1,route:0,s:40.7,speed:0,distance:0,visits:0,deferred:0),
+        .init(id:10,route:0,s:40,speed:0,distance:0,visits:0,deferred:0)
+    ],nextID:11,tick:0)
+    for order in [initial.people,Array(initial.people.reversed())]{
+        let walk=try V12PedestrianSimulation(rows:routes)
+        check(walk.restore(.init(people:order,nextID:11,tick:0)),"partial following fixture")
+        walk.advance(x:0,z:4,dt:0.1,target:0)
+        let result=walk.capture().people.sorted{$0.id<$1.id}
+        check(abs(result[0].s-40.808)<1e-8,"leader keeps preferred speed")
+        check(abs(result[1].s-40.05)<1e-8,"follower uses available partial spacing")
+        check(abs(result[1].speed-0.5)<1e-8 && abs(result[1].distance-0.05)<1e-8,"actual partial displacement recorded")
+        check(walk.followingLimited==1 && walk.followingHeld==0,"partial versus held telemetry")
+        let saved=walk.capture()
+        let replay=try V12PedestrianSimulation(rows:routes)
+        check(replay.restore(saved),"partial following checkpoint")
+        for _ in 0..<40{
+            walk.advance(x:0,z:4,dt:0.1,target:0)
+            replay.advance(x:0,z:4,dt:0.1,target:0)
+            check(walk.capture()==replay.capture(),"partial following replay")
+            let p=walk.capture().people.sorted{$0.id<$1.id}
+            check(p[0].s-p[1].s>=0.65-1e-8,"ordinary queue keeps separation")
+        }
+        check(walk.poses.allSatisfy{$0.distance>3} && walk.headOnYields==0 && walk.junctionYields==0,
+              "both continue without reversal")
+    }
+
+    // Three identical preferred speeds and identical positions reproduce
+    // the old indefinite overlap. The elected leader must move first and
+    // followers must recover separation using normal walking, not deletion.
+    let coincident:[V12PedestrianCheckpoint.Person]=[UInt32(1),10,19].map{
+        .init(id:$0,route:0,s:40,speed:0,distance:0,visits:0,deferred:0)
+    }
+    for order in [coincident,Array(coincident.reversed())]{
+        for far in [false,true]{
+            let walk=try V12PedestrianSimulation(rows:routes)
+            check(walk.restore(.init(people:order,nextID:20,tick:0)),"coincident same-speed fixture")
+            let observer=far ? -145.0:0
+            var previous=[40.0,40.0,40.0]
+            var leases=0
+            let obstacle=V13PedestrianObstacle(x:1.2,z:0,radius:0.35)
+            for _ in 0..<24{
+                walk.advance(x:observer,z:4,dt:0.1,target:0,parkedObstacles:[obstacle],reserveCrossing:{_ in leases+=1;return true})
+                let p=walk.capture().people.sorted{$0.id<$1.id}
+                check(p.map{$0.id}==[1,10,19] && p.allSatisfy{$0.route==0},"all original actors retained")
+                check(p[0].s>=previous[0] && p[0].s<=40.3+1e-8 && p[1].s==40 && p[2].s==40,
+                      "leader stops at parked footprint; followers do not walk through it")
+                previous=p.map(\.s)
+            }
+            check(previous[0]>40 && walk.followingHeld>0,"stable priority actual movement and hold")
+            let saved=walk.capture()
+            let replay=try V12PedestrianSimulation(rows:routes)
+            check(replay.restore(saved),"coincident continuation")
+            for _ in 0..<100{
+                walk.advance(x:observer,z:4,dt:0.1,target:0)
+                replay.advance(x:observer,z:4,dt:0.1,target:0)
+                check(walk.capture()==replay.capture(),"same checkpoint replay at near/far cadence")
+                let p=walk.capture().people.sorted{$0.id<$1.id}
+                let now=p.map(\.s)
+                for i in 0..<3{
+                    check(now[i]>=previous[i]-1e-8 && now[i]-previous[i]<=0.216+1e-8,"bounded forward progress")
+                    if i>0{
+                        check(now[i-1]-now[i]>=min(0.65,previous[i-1]-previous[i])-1e-8,
+                              "legacy overlap never deepens")
+                    }
+                }
+                previous=now
+            }
+            check(previous[0]-previous[1]>=0.65-1e-8 && previous[1]-previous[2]>=0.65-1e-8 &&
+                  previous[2]>40,"all three recover separation and continue")
+            check(leases==0 && walk.crossingEntries==0 && walk.spawned==0 && walk.retired==0,"no new owner or actor substitution")
+        }
+    }
+    print("V15_PEDESTRIAN_FOLLOWING PASS partial=true stableCoincidentOrder=true nearFar=true obstruction=true replay=true")
+}

@@ -1817,3 +1817,108 @@ do{
     precondition(fault?.domain == .simulation && fault?.epoch==j.scope() && fault?.epoch != epoch)
     print("V15_TERMINAL_HEALTH_LIFECYCLE PASS paused exclusion and fresh epoch grace")
 }
+
+// A simple terminal no-draw/no-submission fault previously had no path to
+// the existing bounded exact-checkpoint recovery, even with live simulation
+// and no GPU or IO ownership remaining. Test both reasons and deny all
+// ambiguous or stale proof cases without restarting a real application.
+do{
+    func candidate()->(V8RuntimeJournal,UInt64){
+        let j=V8RuntimeJournal()
+        j.transition(.streaming)
+        let e=j.scope()
+        precondition(j.expectSimulation(now:1))
+        let r=j.beginGPUFrame(epoch:e,now:1)!
+        precondition(j.completeScene(r,evidence:scene(e,mass:200,ground:200,session:j.session),
+                                     issue:nil,now:1).qualified)
+        return (j,e)
+    }
+    for drawing in [false,true]{
+        let (j,e)=candidate()
+        for t in 2...15{
+            j.pulseSimulation(epoch:e,now:Double(t))
+            if drawing{
+                j.noteDrawEntry(epoch:e,now:Double(t))
+                let attempt=j.beginGPUFrame(epoch:e,now:Double(t))!
+                precondition(j.finishGPUFrame(attempt,now:Double(t)))
+            }
+            precondition(j.pollTerminalHealth(now:Double(t))==nil)
+        }
+        let fault=j.pollTerminalHealth(now:16)!
+        precondition(fault.domain == (drawing ? .noSubmission:.noDraw))
+        precondition(j.terminalRecoveryFault()==fault && j.eligibleForRecovery())
+        let fence=j.starvationRecoveryFence()!
+        precondition(fence.epoch==e && fence.sceneFrame==1 && fence.sceneTick==42)
+        precondition(fence.accepts(epoch:e,frame:1,tick:42))
+        precondition(!fence.accepts(epoch:e+1,frame:1,tick:42))
+        precondition(!fence.accepts(epoch:e,frame:0,tick:42))
+        precondition(!fence.accepts(epoch:e,frame:2,tick:42))
+        precondition(!fence.accepts(epoch:e,frame:1,tick:43))
+        precondition(j.pollTerminalHealth(now:17)==nil)
+        precondition(j.retirementStatus().gpuOutstanding==0)
+        precondition(j.beginGPUFrame(epoch:e,now:17)==nil)
+        // Modal lifecycle invalidates the typed receipt, not just the
+        // renderer. Closing the modal cannot resurrect an old restart.
+        j.setSurfacePaused(true,now:18)
+        precondition(j.terminalRecoveryFault()==nil && j.starvationRecoveryFence()==nil)
+        j.setSurfacePaused(false,now:19)
+        precondition(!j.eligibleForRecovery())
+    }
+    let boundary=V8RuntimeJournal.RenderRecoveryFence(epoch:8,sceneFrame:120,sceneTick:1000)
+    precondition(boundary.accepts(epoch:8,frame:119,tick:700))
+    precondition(!boundary.accepts(epoch:8,frame:119,tick:699))
+    precondition(!boundary.accepts(epoch:8,frame:121,tick:1000))
+
+    let (stale,e)=candidate()
+    stale.pulseSimulation(epoch:e,now:10)
+    precondition(stale.pollTerminalHealth(now:16)?.domain == .noDraw)
+    precondition(stale.terminalRecoveryFault()==nil)
+    let (sim,_)=candidate()
+    precondition(sim.pollTerminalHealth(now:16)?.domain == .simulation)
+    precondition(!sim.eligibleForRecovery())
+    let (gpu,g)=candidate()
+    gpu.pulseSimulation(epoch:g,now:15)
+    let pending=gpu.beginGPUFrame(epoch:g,now:2)!
+    precondition(gpu.pollTerminalHealth(now:16)==nil)
+    precondition(gpu.pollTerminalHealth(now:17)?.domain == .gpu)
+    precondition(!gpu.eligibleForRecovery())
+    precondition(!gpu.finishGPUFrame(pending,now:18))
+    precondition(!gpu.eligibleForRecovery())
+
+    let (oldVisual,v)=candidate()
+    oldVisual.pulseSimulation(epoch:v,now:15)
+    let unqualified=oldVisual.beginGPUFrame(epoch:v,now:16)!
+    precondition(!oldVisual.completeScene(unqualified,evidence:scene(v,ready:false,session:oldVisual.session),
+                                         issue:nil,now:16).qualified)
+    oldVisual.pulseSimulation(epoch:v,now:30)
+    precondition(oldVisual.pollTerminalHealth(now:31)?.domain == .noDraw)
+    precondition(!oldVisual.eligibleForRecovery(),"old qualified scene is not a current restore boundary")
+
+    let (io,i)=candidate()
+    io.pulseSimulation(epoch:i,now:15)
+    let token=io.resources.reserveIO(bytes:32,now:15)!
+    precondition(io.pollTerminalHealth(now:16)?.domain == .noDraw)
+    precondition(!io.eligibleForRecovery(),"unfinished streaming ownership cannot be treated as drained")
+    io.resources.finishIO(token);io.resources.releaseIO(token)
+    precondition(!io.eligibleForRecovery(),"a later IO callback cannot upgrade terminal proof")
+
+    let legacy=V8RuntimeJournal()
+    legacy.transition(.streaming)
+    let l=legacy.scope()
+    precondition(legacy.expectSimulation(now:1))
+    let oldFrame=legacy.beginGPUFrame(epoch:l,now:1)!
+    precondition(legacy.finishGPUFrame(oldFrame,now:1,completedSuccessfully:true))
+    precondition(legacy.completed(massing:500,triangles:500,issue:nil,scope:l))
+    legacy.pulseSimulation(epoch:l,now:15)
+    precondition(legacy.pollTerminalHealth(now:16)?.domain == .noDraw)
+    precondition(!legacy.eligibleForRecovery(),"legacy counters are not candidate scene proof")
+
+    let (retired,r)=candidate()
+    retired.pulseSimulation(epoch:r,now:15)
+    precondition(retired.pollTerminalHealth(now:16)?.domain == .noDraw)
+    precondition(retired.eligibleForRecovery())
+    _=retired.beginRetirement()
+    precondition(!retired.eligibleForRecovery() && retired.starvationRecoveryFence()==nil)
+
+    print("V15_RENDER_STARVATION_RECOVERY PASS typed=true exactCheckpoint=true freshSimulation=true lifecycleFenced=true gpuAndSimulationExcluded=true")
+}

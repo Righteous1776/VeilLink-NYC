@@ -343,6 +343,8 @@ final class V12PedestrianSimulation {
     private(set) var reservationConflicts:UInt64=0
     private(set) var headOnYields:UInt64=0
     private(set) var junctionYields:UInt64=0
+    private(set) var followingLimited:UInt64=0
+    private(set) var followingHeld:UInt64=0
     private(set) var spawned=0
     private(set) var retired=0
     private(set) var transitions=0
@@ -788,6 +790,7 @@ final class V12PedestrianSimulation {
         // competing actors get deterministic priority across save/restore.
         let old=people.map{pose($0)}
         let oldRoutes=people.map(\.route)
+        let oldProgress=people.map(\.s)
         var reservations=V15PedestrianTickReservations()
         defer{
             reservationChecks &+= reservations.checks
@@ -806,6 +809,27 @@ final class V12PedestrianSimulation {
                 }
             }}
             return false
+        }
+        // Follow actors on the same authored sidewalk without requesting
+        // the whole preferred step when only a fraction of it is clear.
+        // Use start-of-tick longitudinal positions (never a previously
+        // mutated Person) and stable IDs for coincident legacy checkpoints.
+        // Crossing corridors, other tracks, opposing directions and
+        // route-end ownership continue through the existing checks.
+        func followingLimit(_ i:Int,proposed:Double)->Double{
+            let actor=old[i],from=oldProgress[i]
+            let c=Self.neighborCell(actor.x,actor.z)
+            var result=proposed
+            for dx in -1...1{for dz in -1...1{
+                for j in neighbors[.init(x:c.x+Int32(dx),z:c.z+Int32(dz))] ?? []{
+                    guard j != i,oldRoutes[j]==oldRoutes[i] else{continue}
+                    let lead=oldProgress[j]
+                    guard lead>from || (lead==from && old[j].id<actor.id) else{continue}
+                    avoidanceChecks &+= 1
+                    result=min(result,max(from,lead-V15PedestrianTickReservations.separation))
+                }
+            }}
+            return result
         }
         // Compare the bounded segment to immutable neighbor positions.
         // A legacy overlap may improve gradually, but not get any worse.
@@ -872,7 +896,12 @@ final class V12PedestrianSimulation {
             if far {farUpdates &+= 1}else{nearUpdates &+= 1}
             let finalGoal=policy != nil && p.itinerary?.path == [p.route] && !r.crossing
             let limit=finalGoal ? max(p.s,r.length*0.5):r.length
-            let proposed=min(limit,p.s+preferred*elapsed)
+            let desired=min(limit,p.s+preferred*elapsed)
+            let proposed=r.spawnable && !r.crossing ? followingLimit(i,proposed:desired):desired
+            if proposed<desired-1e-8{
+                followingLimited &+= 1
+                if proposed<=p.s+1e-8{followingHeld &+= 1}
+            }
             let f=proposed/r.length,px=r.ax+(r.bx-r.ax)*f,pz=r.az+(r.bz-r.az)*f
             let approachingPlayer=playerObstacle?.approaches(px,pz,fromX:point.x,fromZ:point.z) ?? false
             let approachingParked=parkedObstacles.contains{$0.approaches(px,pz,fromX:point.x,fromZ:point.z)}

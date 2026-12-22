@@ -538,6 +538,23 @@ final class V8RuntimeJournal {
         let epoch:UInt64
         let domain:RuntimeFaultDomain
     }
+    /// A render-starvation restart must use a recent checkpoint from the
+    /// same qualified scene lineage, not simply any valid saved observer.
+    struct RenderRecoveryFence:Equatable{
+        let epoch,sceneFrame,sceneTick:UInt64
+        // The simulation runs at a fixed 60Hz; allow at most five seconds
+        // between the last qualified scene and its committed checkpoint.
+        static let maximumCheckpointTickLag:UInt64=300
+        func accepts(epoch:UInt64,frame:UInt64,tick:UInt64)->Bool{
+            epoch==self.epoch && frame>0 && frame<=sceneFrame &&
+                tick<=sceneTick && sceneTick-tick<=Self.maximumCheckpointTickLag
+        }
+    }
+    private var recoveryFault:RuntimeFaultReceipt?
+    private var renderRecoveryFence:RenderRecoveryFence?
+    // Unlike the watchdog grace timestamp, this value is written only by
+    // the simulation host after it really publishes a snapshot.
+    private var publishedSimulationPulse:(epoch:UInt64,time:Double)?
     func pollTerminalHealth(now:Double)->RuntimeFaultReceipt?{
         lock.lock();defer{lock.unlock()}
         let domain:RuntimeFaultDomain
@@ -568,6 +585,21 @@ final class V8RuntimeJournal {
         let kind:RenderStarvation
         if let draw=lastDrawEntry,now-draw<gpuStallSeconds{kind = .noSubmission}
         else{kind = .noDraw}
+        // Recovery is a narrowly scoped admission, not a second way to
+        // treat a GPU, IO or simulation hang as drained. It requires an
+        // actual qualified scene shortly before the render stopped, plus a
+        // fresh real simulation publication and no unfinished monitored IO.
+        if simulationExpected,renderProofEpoch==epoch,
+           let pulse=publishedSimulationPulse,pulse.epoch==epoch,
+           now>=pulse.time,now-pulse.time<=2,
+           let scene=lastSceneEvidence,scene.epoch==epoch,
+           let frame=lastSceneReceipt,let at=qualifiedAt,
+           let completion=lastRenderCompletion,
+           completion>=at,completion-at<=2,
+           resources.oldestUnfinishedIO()==nil {
+            recoveryFault = .init(epoch:epoch,domain:kind == .noDraw ? .noDraw:.noSubmission)
+            renderRecoveryFence = .init(epoch:epoch,sceneFrame:frame,sceneTick:scene.tick)
+        }
         phase = .failed
         append("phase","failed render starvation kind=\(kind.rawValue) no successful GPU command for 15 active seconds; lastBlock=\(lastRenderBlock ?? "none")")
         return kind
@@ -583,11 +615,25 @@ final class V8RuntimeJournal {
     private var pendingFreezeEpoch:UInt64?
     private var proofWatchEpoch:UInt64?
     private var proofWatchStart:Double?
-    private var resumeProofFault=false
-    func eligibleForRecovery()->Bool{
-        lock.lock();defer{lock.unlock()}
-        return phase == .failed && resumeProofFault && retirementEpoch==nil && firstFrameMS != nil
+    private func recoveryFaultLocked()->RuntimeFaultReceipt?{
+        guard phase == .failed,retirementEpoch==nil,firstFrameMS != nil,
+              !surfacePaused,pendingFreezeEpoch==nil,
+              let fault=recoveryFault,fault.epoch==epoch else{return nil}
+        return fault
     }
+    func terminalRecoveryFault()->RuntimeFaultReceipt?{
+        lock.lock();defer{lock.unlock()}
+        return recoveryFaultLocked()
+    }
+    func starvationRecoveryFence()->RenderRecoveryFence?{
+        lock.lock();defer{lock.unlock()}
+        guard let fault=recoveryFaultLocked(),
+              fault.domain == .noDraw || fault.domain == .noSubmission,
+              outstanding.isEmpty,resources.oldestUnfinishedIO()==nil,
+              let fence=renderRecoveryFence,fence.epoch==epoch else{return nil}
+        return fence
+    }
+    func eligibleForRecovery()->Bool{terminalRecoveryFault() != nil}
     private var ioEpoch:UInt64?
     private var ioGraceStart:Double=0
     func freezeRequest()->UInt64?{
@@ -617,7 +663,7 @@ final class V8RuntimeJournal {
         }
         if proofWatchEpoch != epoch {proofWatchEpoch=epoch;proofWatchStart=now;return false}
         guard let since=proofWatchStart,now-since>=30 else{return false}
-        phase = .failed;resumeProofFault=true
+        phase = .failed;recoveryFault = .init(epoch:epoch,domain:.resumeProof)
         append("phase","failed resume: no qualifying current-epoch GPU proof within 30 active seconds")
         return true
     }
@@ -654,8 +700,11 @@ final class V8RuntimeJournal {
     }
     func pulseSimulation(epoch value:UInt64,now:Double=ProcessInfo.processInfo.systemUptime){
         lock.lock();defer{lock.unlock()}
-        guard simulationExpected,value==epoch,!surfacePaused,phase != .suspended,phase != .failed,now.isFinite else{return}
+        guard simulationExpected,value==epoch,retirementEpoch==nil,pendingFreezeEpoch==nil,
+              !surfacePaused,phase != .suspended,phase != .failed,now.isFinite,now>=0 else{return}
+        if let old=publishedSimulationPulse,old.epoch==value,now<old.time{return}
         simulationEpoch=value;simulationHeartbeat=now
+        publishedSimulationPulse=(value,now)
     }
     func checkSimulationStall(now:Double)->Bool{
         lock.lock();defer{lock.unlock()}

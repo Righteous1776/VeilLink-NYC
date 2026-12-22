@@ -221,6 +221,26 @@ struct NYCTraffic {
         const double enter=(-b-std::sqrt(disc))/a;
         return enter<=1?std::max(0.0,enter-.02/std::sqrt(a)):1.0;
     }
+    // A legacy same-lane overlap at the stop line can block every
+    // connector even though one actor could safely move away. Only the
+    // longitudinal leader may recover, from an exactly matching authored
+    // connector start. Sweep all segments against the stationary follower;
+    // never deepen the overlap or re-enter its footprint after separation.
+    bool separatesFromStoppedFollower(const Car& leader,const Car& follower,
+                                      const Curve& curve,double separation) const{
+        if(follower.link>=0||follower.lane!=leader.lane||follower.s>leader.s||
+           (follower.s==leader.s&&follower.id<leader.id))return false;
+        const auto&lane=lanes[leader.lane];
+        const double sx=lane.x+lane.dx*leader.s,sz=lane.z+lane.dz*leader.s;
+        if(std::hypot(sx-curve.xs[0],sz-curve.zs[0])>1e-7)return false;
+        const double fx=lane.x+lane.dx*follower.s,fz=lane.z+lane.dz*follower.s;
+        if(std::hypot(sx-fx,sz-fz)>=separation)return false;
+        for(size_t i=1;i<curve.xs.size();++i){
+            if(circleFraction(curve.xs[i-1],curve.zs[i-1],curve.xs[i],curve.zs[i],
+                              fx,fz,separation)<1)return false;
+        }
+        return std::hypot(curve.xs.back()-fx,curve.zs.back()-fz)>=separation;
+    }
     // Clip a single tick's displacement against copied dynamic footprints.
     // An already-overlapping vehicle may escape outward, never move deeper.
     double clearFraction(double x,double z,double nx,double nz,double radius=2.2,bool includeCrossings=true) const {
@@ -468,9 +488,14 @@ struct NYCTraffic {
                             if(other.link.to==curve.link.to||overlaps(other,curve)||((kind(c.id)==3||kind(o.id)==3)&&curve.minX<=other.maxX+5&&curve.maxX>=other.minX-5&&curve.minZ<=other.maxZ+5&&curve.maxZ>=other.minZ-5)){clear=false;break;}
                         }
                         if(o.lane==curve.link.to&&o.s<gap(c.id,o.id)){clear=false;break;}
+                        const double separation=std::max(4.0,radius(c.id)+radius(o.id));
+                        // The same stable ordering used in followingGap must
+                        // also govern coincident stop-line contenders.
+                        if(o.link<0&&o.lane==c.lane&&o.s==c.s&&o.id<c.id){clear=false;break;}
+                        if(separatesFromStoppedFollower(c,o,curve,separation))continue;
                         auto p=pose(o);
                         for(int a=1;a<=16;++a){
-                            if(std::hypot(p.x-curve.xs[a],p.z-curve.zs[a])<std::max(4.0,radius(c.id)+radius(o.id))){clear=false;break;}
+                            if(std::hypot(p.x-curve.xs[a],p.z-curve.zs[a])<separation){clear=false;break;}
                         }
                         if(!clear)break;
                     }

@@ -971,7 +971,7 @@ final class V12SimulationHost {
                 model.journal.record("v15ActorAdmission","phase=\(admission.phase) attempts=\(admission.attempts) deferrals=\(admission.deferrals) starts=\(admission.starts) completed=\(admission.completed)")
                 let crossing=a.crossingMetrics
                 let separation=a.pedestrianSeparationMetrics
-                model.journal.record("v15PedestrianSeparation","checks=\(separation.checks) conflicts=\(separation.conflicts) headOnYields=\(separation.headOnYields) junctionYields=\(separation.junctionYields)")
+                model.journal.record("v15PedestrianSeparation","checks=\(separation.checks) conflicts=\(separation.conflicts) headOnYields=\(separation.headOnYields) junctionYields=\(separation.junctionYields) followingLimited=\(separation.followingLimited) followingHeld=\(separation.followingHeld)")
                 model.journal.record("v15ActorHealth","rejected=\(a.rejectedActorTicks) consecutive=\(a.consecutiveActorRejects) recovered=\(a.recoveredActorStalls) preLeaseRetired=\(a.preLeaseRetirements) completedCrossingRecovered=\(a.completedCrossingRecoveries) remainingCrossingRecovered=\(a.remainingCrossingRecoveries)")
                 let rejected=a.rejectionLedger
                 model.journal.record("v15ActorRejectDetail","obstacles=\(rejected.obstacleTicks) crossing=\(rejected.crossingTicks) firstKind=\(rejected.firstKind?.rawValue ?? "none") firstTick=\(rejected.firstTrafficTick.map(String.init) ?? "none") current=\(rejected.currentKind?.rawValue ?? "none") longest=\(rejected.longest) lastRecovered=\(rejected.lastRecoveredLength) attemptedSeconds=\(rejected.consecutiveAttemptSeconds)")

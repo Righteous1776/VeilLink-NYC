@@ -215,6 +215,65 @@ void verifyCoincidentQueueRecovery(){
     }
     std::cout<<"V15_COINCIDENT_QUEUE_RECOVERY PASS stableID=true slotOrderIndependent=true playerYield=true retainedActors=true\n";
 }
+void verifyCoincidentStopLineRecovery(){
+    const BendFixture bend;
+    const NYCTrafficCheckpointMeta meta{0,0,0,4,0,3};
+    for(const bool reverse:{false,true}){
+        auto traffic=bend.make();
+        NYCTrafficCheckpointCar rows[3]{};
+        for(uint32_t i=0;i<3;++i)rows[i]={reverse?2-i:i,i+1,0,0,-1,100,0,0};
+        assert(nyc_traffic_restore(traffic.get(),&meta,rows,3));
+        auto capture=[&](){
+            NYCTrafficCheckpointMeta current{};
+            NYCTrafficCheckpointCar saved[NYC_TRAFFIC_CAPACITY]{};
+            assert(nyc_traffic_capture(traffic.get(),&current,saved,NYC_TRAFFIC_CAPACITY)==3);
+            std::array<NYCTrafficCheckpointCar,3> ids{};
+            for(int i=0;i<3;++i){assert(saved[i].id>=1&&saved[i].id<=3);ids[saved[i].id-1]=saved[i];}
+            return ids;
+        };
+        const auto [px,pz]=bend.point(8);
+        const NYCDynamicCircle player{float(px),float(pz),.35f};
+        assert(nyc_traffic_set_obstacles(traffic.get(),&player,1));
+        for(int tick=0;tick<25;++tick){
+            nyc_traffic_step(traffic.get(),0,0,.1);
+            for(const auto&actor:capture())assert(actor.link==-1&&actor.s==100);
+        }
+        assert(nyc_traffic_set_obstacles(traffic.get(),nullptr,0));
+        nyc_traffic_step(traffic.get(),0,0,.1);
+        auto admitted=capture();
+        assert(admitted[0].link==0&&admitted[1].link==-1&&admitted[2].link==-1);
+        double previousDistance=0;
+        for(int tick=0;tick<45;++tick){
+            nyc_traffic_step(traffic.get(),0,0,.1);
+            auto current=capture();
+            assert(current[0].link==0&&current[1].link==-1&&current[2].link==-1);
+            const auto [cx,cz]=bend.point(current[0].progress);
+            const double distance=std::hypot(cx,cz);
+            assert(distance>=previousDistance-1e-9);
+            assert(current[1].s==100&&current[2].s==100);
+            previousDistance=distance;
+        }
+        assert(previousDistance>9);
+        for(int tick=0;tick<680&&nyc_traffic_completed_turns(traffic.get())<3;++tick)
+            nyc_traffic_step(traffic.get(),0,0,.1);
+        assert(nyc_traffic_completed_turns(traffic.get())==3);
+        for(const auto&actor:capture())assert(actor.lane==1&&actor.link==-1);
+        assert(nyc_traffic_stats(traffic.get()).active==3);
+    }
+    // The escape exception must not allow a connector that first reverses
+    // into an existing same-lane follower, even if it is clear at its end.
+    const NYCLaneLink backtracking{0,1,0,0,-20,0,30,0,30,30};
+    TrafficOwner unsafe(nyc_traffic_create(bend.lanes,2),nyc_traffic_destroy);
+    assert(unsafe&&nyc_traffic_set_links(unsafe.get(),&backtracking,1));
+    const NYCTrafficCheckpointMeta pairMeta{0,0,0,3,0,2};
+    const NYCTrafficCheckpointCar pair[]={{0,1,0,0,-1,100,0,0},{1,2,0,0,-1,99.5,0,0}};
+    assert(nyc_traffic_restore(unsafe.get(),&pairMeta,pair,2));
+    for(int tick=0;tick<25;++tick)nyc_traffic_step(unsafe.get(),0,0,.1);
+    NYCTrafficCheckpointMeta heldMeta{};NYCTrafficCheckpointCar held[NYC_TRAFFIC_CAPACITY]{};
+    assert(nyc_traffic_capture(unsafe.get(),&heldMeta,held,NYC_TRAFFIC_CAPACITY)==2);
+    assert(held[0].link==-1&&held[0].s==100&&held[1].link==-1&&held[1].s==99.5);
+    std::cout<<"V15_STOP_LINE_QUEUE_RECOVERY PASS exactConnector=true stableID=true playerYield=true backwardCurveRejected=true allResume=true\n";
+}
 void verifyCrossingAnticipation(){
     const NYCLane lanes[]={{-150,10,1,0,300}};
     TrafficOwner crossing(nyc_traffic_create(lanes,1),nyc_traffic_destroy),
@@ -241,7 +300,7 @@ void verifyCrossingAnticipation(){
 }
 }
 int main(){
-    verifyConnectorYield();verifyConnectorFollowing();verifyCrossingAnticipation();verifyCoincidentQueueRecovery();
+    verifyConnectorYield();verifyConnectorFollowing();verifyCrossingAnticipation();verifyCoincidentQueueRecovery();verifyCoincidentStopLineRecovery();
     const NYCLane lanes[]={{-150,10,1,0,300},{-150,30,1,0,300},{850,10,1,0,300}};
     auto*t=nyc_traffic_create(lanes,3);assert(t);
     NYCTrafficPose poses[NYC_TRAFFIC_CAPACITY];
