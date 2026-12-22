@@ -8,6 +8,7 @@ records and release diagnostic settings. Every mutation must be rejected.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -19,6 +20,18 @@ import tempfile
 COMMIT = "a" * 40
 REPO = Path(__file__).resolve().parents[2]
 AUDIT = "Tools/CI/audit-v15-preservation.py"
+
+# Exercise the real producer/consumer boundary in addition to fixtures.
+# Import the consumer directly so no app, Xcode or packaging is required.
+SPEC = importlib.util.spec_from_file_location(
+    "v15_protection_readiness", REPO / "Tools/CI/v15-protection-readiness.py")
+READINESS = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(READINESS)
+
+
+def require_consumer_compatible(fixture, report):
+    errors = READINESS.preservation_errors(fixture, COMMIT, report)
+    assert errors == [], errors
 
 
 def run_audit(fixture, cache, name):
@@ -48,7 +61,8 @@ def main():
             "a973a570045cb5b66cc4f12acb8d75e595661375544242c7ae425b8368b6ec7c")
         assert report["license"]["staticMembership"]["noticeLicenseComplete"] is False
         assert report["actualIPA"] is False and report["releaseAccepted"] is False
-        print("baseline: passed 15 checks (cached probe)", flush=True)
+        require_consumer_compatible(fixture, report)
+        print("baseline: passed 15 checks and actual P2/P4 producer-consumer contract", flush=True)
 
         cases = []
 
@@ -118,8 +132,21 @@ def main():
                     "mutation neither produced a report nor failed hard: " + name)
                 print("rejected %-26s via hard invariant" % name, flush=True)
 
+        # The production core header is not the public ABI header. A cached
+        # baseline object must not permit a now-uncompilable dependency.
+        private_header = fixture / "Engine/Native/World/NYCV15RoadFleet.h"
+        original = private_header.read_bytes()
+        try:
+            private_header.write_bytes(original + b"\n#error nyc_preservation_cache_invalidation_fixture\n")
+            process, _ = run_audit(fixture, cache, "private-header-cache-invalidation")
+            assert process.returncode != 0 and "ABI probe compilation failed" in process.stderr, process.stderr[-1200:]
+            print("rejected private-header-cache-invalidation", flush=True)
+        finally:
+            private_header.write_bytes(original)
+
         process, restored = run_audit(fixture, cache, "restored")
         assert process.returncode == 0 and restored["passed"] is True
+        require_consumer_compatible(fixture, restored)
     print("V15_PRESERVATION_AUDIT_SELF_TEST PASS cases=%d baseline+restored" % len(cases))
 
 

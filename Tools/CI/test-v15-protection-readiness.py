@@ -180,12 +180,44 @@ class Fixture:
         header_path = repo / "Engine" / "Native" / "Interop" / "NYCNativeCore.h"
         manifest = json.loads(manifest_path.read_bytes())
         _, header_sha = readiness.file_sha256(header_path)
+        manifest_sha = readiness.canonical_sha256(manifest)
+        details = {
+            **readiness.PRESERVATION_TEXT_DETAILS,
+            "abiManifestExact": {"manifestSHA256": manifest_sha,
+                                 "generatedSHA256": manifest_sha, "headerSHA256": header_sha},
+            "abiSwiftImport": {"silgenNames": [], "unresolved": []},
+            "abiSymbolsLinked": {"functions": len(manifest["functions"]),
+                                 "structs": len(manifest["structs"]),
+                                 "enums": len(manifest["enums"]), "compiler": "fixture clang"},
+            "diagnosticsReleaseSettings": {
+                name: {"optimization": "-O", "deadCodeStripping": True,
+                       "debugInformation": True, "testability": True, "conditions": ""}
+                for name in ("Release", "NativeRC")},
+            "diagnosticsSourcesPresent": {"required": ["fixture.swift"],
+                                           "markers": {"fixture": True}},
+            "licenseAssetLockRecords": {"explicitLicenseFields": 162, "baseline": 162,
+                                        "licenseValues": ["MIT"], "locksWithoutExplicitLicenseField": []},
+            "licenseNoticesExact": {"appVerified": False, "threeLicenseVersion": "0.187.0",
+                                     "memberCount": 11, "pinnedNotices": {"notice": True},
+                                     "observedNoticeIdentities": {"notice": [20, "a" * 64]}},
+            "licensePackageClosure": {"production": ["three"], "developmentEntries": 27},
+            "reflectionBridgeHandlers": {"registered": ["veillinkGame"],
+                                          "production": ["veillinkGame"], "inCity": ["veillinkGame"],
+                                          "occurrences": {"veillinkGame": 2}},
+            "reflectionDebugGuards": {"observed": {"fixture.swift": 1},
+                                      "allowlist": {"fixture.swift": 1}},
+            "reflectionDebugOnlyExcluded": {"debugOnlySources": ["fixture.swift"],
+                                             "releaseConditions": ""},
+            "reflectionObjcAndSelectors": {"objcClasses": 8, "objcMembers": 1,
+                                            "selectors": 1, "unresolved": []},
+        }
+        assert set(details) == set(readiness.REQUIRED_PRESERVATION_CHECKS)
         return {
             "schema": "nyc-v15-preservation-audit.v1",
             "sourceCommit": COMMIT,
             "passed": True,
-            "checks": {name: {"pass": True, "detail": "fixture " + name}
-                       for name in readiness.REQUIRED_PRESERVATION_CHECKS},
+            "checks": {name: {"pass": True, "detail": detail}
+                       for name, detail in details.items()},
             "abi": {
                 "manifestPath": "Tools/CI/v15-abi-manifest.json",
                 "manifestSHA256": readiness.canonical_sha256(manifest),
@@ -440,6 +472,22 @@ def main():
         expect_rejected("preservation-check-failed", "preservationAudit", pres=failed_check)
         fake_manifest = mutate(pres, ["abi", "manifestSHA256"], "a" * 64)
         expect_rejected("preservation-abi-manifest-digest", "preservationAudit", pres=fake_manifest)
+        # Success details are producer-shaped, not invented text PASS tokens.
+        for value in ("generic PASS", {}, [], None, 3, float("nan"),
+                      {"manifestSHA256": "a" * 64}, {"oversized": "x" * 4097}):
+            expect_rejected("preservation-detail-shape", "preservationAudit",
+                            pres=mutate(pres, ["checks", "abiManifestExact", "detail"], value))
+        expect_rejected("preservation-detail-digest-drift", "preservationAudit",
+                        pres=mutate(pres, ["checks", "abiManifestExact", "detail", "generatedSHA256"], "c" * 64))
+        expect_rejected("preservation-detail-count-drift", "preservationAudit",
+                        pres=mutate(pres, ["checks", "abiSymbolsLinked", "detail", "functions"], 0))
+        nested = "leaf"
+        for _ in range(readiness.PRESERVATION_DETAIL_MAX_DEPTH + 2):
+            nested = [nested]
+        assert not readiness.bounded_preservation_detail(nested)
+        assert not readiness.bounded_preservation_detail(["x" * 4096] * 17)
+        assert not readiness.bounded_preservation_detail({"text": "\ud800"})
+        assert readiness.bounded_preservation_detail({"empty": [], "boolean": True, "count": 0})
 
         # Regression: invalid summaries, duplicate records and real log binding.
         regr = fx.regression_receipt

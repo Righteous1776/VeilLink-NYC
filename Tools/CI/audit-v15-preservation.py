@@ -176,6 +176,22 @@ def probe_abi(repo, header_text, structs, enums, functions, cache_dir=None):
     require(compiler is not None, "no C++ compiler available for ABI probe")
     cache = Path(cache_dir).resolve() if cache_dir else None
     identity = compiler_identity(compiler)
+    # Cache only objects compiled from the same native header closure. Both
+    # current core units include headers within Engine/Native; conservatively
+    # fingerprint every native header rather than guessing direct includes.
+    native = Path(repo).resolve() / "Engine" / "Native"
+    header_inputs = []
+    for path in sorted(native.rglob("*")):
+        if path.suffix in {".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp"}:
+            header_inputs.append((path.relative_to(native).as_posix(),
+                                  sha256_bytes(regular_bytes(path, 64 * 1024 * 1024))))
+    compiler_path = str(Path(shutil.which(compiler) or compiler).resolve())
+    cache_context = sha256_bytes(json.dumps(
+        {"headers": header_inputs, "compiler": compiler_path, "version": identity,
+         "environment": {key: os.environ.get(key, "") for key in (
+             "PATH", "CPATH", "CPLUS_INCLUDE_PATH", "SDKROOT",
+             "MACOSX_DEPLOYMENT_TARGET", "DEVELOPER_DIR")}},
+        sort_keys=True, separators=(",", ":")).encode())
     probe_lines = [
         "#include <cstddef>",
         "#include <cstdint>",
@@ -214,8 +230,8 @@ def probe_abi(repo, header_text, structs, enums, functions, cache_dir=None):
         for index, source in enumerate(CORE):
             target = scratch_path / ("core%d.o" % index)
             source_bytes = regular_bytes(Path(repo).resolve() / source, 64 * 1024 * 1024)
-            key = sha256_bytes(("probe-object-v1\n" + identity + "\n-O0 -w\n" +
-                                sha256_bytes(source_bytes)).encode())
+            key = sha256_bytes(("probe-object-v2\n" + cache_context + "\n-std=c++20 -O0 -w\n" +
+                                source + "\n" + sha256_bytes(source_bytes)).encode())
             cached = (cache / (key + ".o")) if cache is not None else None
             if cached is not None and cached.is_file() and not cached.is_symlink():
                 cached_objects.append(str(cached))

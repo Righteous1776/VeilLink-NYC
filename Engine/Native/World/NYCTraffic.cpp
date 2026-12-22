@@ -275,7 +275,11 @@ struct NYCTraffic {
         for(const auto& lead:cars){
             if(!lead.used||lead.id==car.id||lead.lane!=car.lane)continue;
             if(lead.link<0){
-                if(lead.s>car.s)gap=std::min(gap,std::max(0.0,lead.s-car.s-this->gap(car.id,lead.id)));
+                // Legacy saves can contain identical longitudinal positions.
+                // Elect exactly one leading actor by stable ID, not slot order,
+                // so the group separates using ordinary forward movement.
+                const bool ahead=lead.s>car.s||(lead.s==car.s&&lead.id<car.id);
+                if(ahead)gap=std::min(gap,std::max(0.0,lead.s-car.s-this->gap(car.id,lead.id)));
                 if(gap<=0)return 0;
                 continue;
             }

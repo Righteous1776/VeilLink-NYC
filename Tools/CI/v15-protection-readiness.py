@@ -140,6 +140,35 @@ REQUIRED_PRESERVATION_CHECKS = (
     "reflectionNoStringLookup",
     "reflectionObjcAndSelectors",
 )
+# The P2 producer serializes successful diagnostic detail as either a
+# textual explanation or a named JSON object, not as a universal string.
+# Keep the successful receipt schema exact; nested collections are evidence,
+# and must not be flattened or replaced with a generic PASS message.
+PRESERVATION_TEXT_DETAILS = {
+    "abiBridgingHeader": "Engine/Native/Interop/NYCNativeCore.h",
+    "abiHeaderHygiene": "fixed-width LP64 C ABI header",
+    "reflectionNoStringLookup": "no NSClassFromString/NSSelectorFromString/KVC sites",
+}
+PRESERVATION_OBJECT_DETAILS = {
+    "abiManifestExact": {"manifestSHA256", "generatedSHA256", "headerSHA256"},
+    "abiSwiftImport": {"silgenNames", "unresolved"},
+    "abiSymbolsLinked": {"functions", "structs", "enums", "compiler"},
+    "diagnosticsReleaseSettings": {"Release", "NativeRC"},
+    "diagnosticsSourcesPresent": {"required", "markers"},
+    "licenseAssetLockRecords": {"explicitLicenseFields", "baseline", "licenseValues",
+                                "locksWithoutExplicitLicenseField"},
+    "licenseNoticesExact": {"appVerified", "threeLicenseVersion", "memberCount",
+                             "pinnedNotices", "observedNoticeIdentities"},
+    "licensePackageClosure": {"production", "developmentEntries"},
+    "reflectionBridgeHandlers": {"registered", "production", "inCity", "occurrences"},
+    "reflectionDebugGuards": {"observed", "allowlist"},
+    "reflectionDebugOnlyExcluded": {"debugOnlySources", "releaseConditions"},
+    "reflectionObjcAndSelectors": {"objcClasses", "objcMembers", "selectors", "unresolved"},
+}
+PRESERVATION_DETAIL_MAX_BYTES = 65536
+PRESERVATION_DETAIL_MAX_DEPTH = 8
+PRESERVATION_DETAIL_MAX_NODES = 8192
+
 REQUIRED_READINESS_CHECKS = (
     "releaseEquivalentSettings",
     "preservationAudit",
@@ -375,6 +404,43 @@ def inspect_app(app, executable, channels=DIAGNOSTIC_CHANNELS):
     }
 
 
+def bounded_preservation_detail(detail):
+    """Validate a finite JSON detail tree before canonical serialization.
+
+    The producer uses strings, integers, booleans, lists, and objects. Empty
+    nested lists are legitimate (for example a clean unresolved-symbol list).
+    No object coercion or lossy stringification is allowed.
+    """
+    pending = [(detail, 0)]
+    nodes = 0
+    while pending:
+        value, depth = pending.pop()
+        nodes += 1
+        if nodes > PRESERVATION_DETAIL_MAX_NODES or depth > PRESERVATION_DETAIL_MAX_DEPTH:
+            return False
+        if type(value) is dict:
+            for key, item in value.items():
+                if type(key) is not str or not key or len(key) > 4096:
+                    return False
+                pending.append((item, depth + 1))
+        elif type(value) is list:
+            pending.extend((item, depth + 1) for item in value)
+        elif type(value) is str:
+            if len(value) > 4096:
+                return False
+        elif type(value) is int:
+            if abs(value) > (1 << 63) - 1:
+                return False
+        elif type(value) is not bool:
+            return False
+    try:
+        data = json.dumps(detail, ensure_ascii=False, sort_keys=True,
+                          separators=(",", ":"), allow_nan=False).encode("utf-8")
+        return 0 < len(data) <= PRESERVATION_DETAIL_MAX_BYTES
+    except (TypeError, ValueError, UnicodeError, OverflowError, RecursionError):
+        return False
+
+
 def preservation_errors(repo, source_commit, preservation):
     errors = []
     if preservation.get("schema") != PRESERVATION_SCHEMA:
@@ -407,8 +473,14 @@ def preservation_errors(repo, source_commit, preservation):
         if type(row.get("pass")) is not bool or row.get("pass") is not True:
             errors.append("preservation check %s did not pass" % name)
         detail = row.get("detail")
-        if not isinstance(detail, str) or not 0 < len(detail) <= 4096:
+        if not bounded_preservation_detail(detail):
             errors.append("preservation check %s detail extent" % name)
+            continue
+        if name in PRESERVATION_TEXT_DETAILS:
+            if detail != PRESERVATION_TEXT_DETAILS[name]:
+                errors.append("preservation check %s text detail" % name)
+        elif type(detail) is not dict or set(detail) != PRESERVATION_OBJECT_DETAILS[name]:
+            errors.append("preservation check %s structured detail keys" % name)
     abi = preservation.get("abi")
     if not isinstance(abi, dict):
         errors.append("preservation abi missing")
@@ -446,6 +518,22 @@ def preservation_errors(repo, source_commit, preservation):
     for key, value in counts.items():
         if abi.get(key) != value or type(abi.get(key)) is not int:
             errors.append("preservation ABI %s" % key)
+    # Bind the duplicated detail values back to the actual repository pins,
+    # not just to the overall audit passed flag.
+    manifest_row = checks.get("abiManifestExact")
+    manifest_detail = manifest_row.get("detail") if isinstance(manifest_row, dict) else None
+    if manifest_detail != {"manifestSHA256": manifest_sha, "generatedSHA256": manifest_sha,
+                            "headerSHA256": header_sha}:
+        errors.append("preservation manifest detail differs from actual pins")
+    symbols_row = checks.get("abiSymbolsLinked")
+    symbols_detail = symbols_row.get("detail") if isinstance(symbols_row, dict) else None
+    if (not isinstance(symbols_detail, dict)
+            or any(type(symbols_detail.get(key)) is not int or symbols_detail.get(key) != counts[count]
+                   for key, count in (("structs", "structCount"), ("enums", "enumCount"),
+                                      ("functions", "functionCount")))
+            or not isinstance(symbols_detail.get("compiler"), str)
+            or not symbols_detail.get("compiler")):
+        errors.append("preservation ABI symbols detail differs from actual counts")
     return errors
 
 

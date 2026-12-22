@@ -162,6 +162,59 @@ void verifyConnectorFollowing(){
     assert(nyc_traffic_stats(traffic.get()).active==2);
     std::cout<<"V15_CONNECTOR_FOLLOWING PASS stopGap=true retainedOwner=true bothResume=true\n";
 }
+void verifyCoincidentQueueRecovery(){
+    const NYCLane lanes[]={{-110,0,1,0,300}};
+    const NYCTrafficCheckpointMeta meta{0,0,0,4,0,3};
+    // Same physical state, different slot ordering and nonzero restored
+    // velocities. The identity-based order must be independent of slots.
+    for(const bool reverse:{false,true}){
+        TrafficOwner traffic(nyc_traffic_create(lanes,1),nyc_traffic_destroy);
+        assert(traffic);
+        NYCTrafficCheckpointCar rows[3]{};
+        for(uint32_t i=0;i<3;++i)
+            rows[i]={reverse?2-i:i,i+1,0,0,-1,110,2,0};
+        assert(nyc_traffic_restore(traffic.get(),&meta,rows,3));
+        auto read=[&](){
+            NYCTrafficCheckpointMeta current{};
+            NYCTrafficCheckpointCar saved[NYC_TRAFFIC_CAPACITY]{};
+            assert(nyc_traffic_capture(traffic.get(),&current,saved,NYC_TRAFFIC_CAPACITY)==3);
+            std::array<NYCTrafficCheckpointCar,3> byID{};
+            for(int i=0;i<3;++i){
+                assert(saved[i].id>=1&&saved[i].id<=3&&saved[i].lane==0&&saved[i].link==-1);
+                byID[saved[i].id-1]=saved[i];
+            }
+            return byID;
+        };
+        // Block the elected leader just ahead, then release. No follower
+        // may pass it, nor may actors be culled to manufacture recovery.
+        const NYCDynamicCircle player{5,0,1};
+        assert(nyc_traffic_set_obstacles(traffic.get(),&player,1));
+        for(int i=0;i<40;++i)nyc_traffic_step(traffic.get(),0,0,.1);
+        auto previous=read();
+        assert(previous[0].s>110&&previous[0].s<115);
+        assert(previous[1].s==110&&previous[2].s==110);
+        assert(nyc_traffic_set_obstacles(traffic.get(),nullptr,0));
+        for(int i=0;i<100;++i){
+            nyc_traffic_step(traffic.get(),0,0,.1);
+            auto next=read();
+            for(size_t j=0;j<next.size();++j){
+                assert(next[j].s>=previous[j].s-1e-9);
+                assert(next[j].s-previous[j].s<=1.10001);
+                if(j){
+                    assert(next[j-1].s>=next[j].s);
+                    const double before=previous[j-1].s-previous[j].s;
+                    const double after=next[j-1].s-next[j].s;
+                    assert(after>=std::min(9.0,before)-1e-8);
+                }
+            }
+            previous=next;
+        }
+        assert(previous[0].s-previous[1].s>=9-1e-8);
+        assert(previous[1].s-previous[2].s>=9-1e-8);
+        assert(previous[2].s>110);
+    }
+    std::cout<<"V15_COINCIDENT_QUEUE_RECOVERY PASS stableID=true slotOrderIndependent=true playerYield=true retainedActors=true\n";
+}
 void verifyCrossingAnticipation(){
     const NYCLane lanes[]={{-150,10,1,0,300}};
     TrafficOwner crossing(nyc_traffic_create(lanes,1),nyc_traffic_destroy),
@@ -188,7 +241,7 @@ void verifyCrossingAnticipation(){
 }
 }
 int main(){
-    verifyConnectorYield();verifyConnectorFollowing();verifyCrossingAnticipation();
+    verifyConnectorYield();verifyConnectorFollowing();verifyCrossingAnticipation();verifyCoincidentQueueRecovery();
     const NYCLane lanes[]={{-150,10,1,0,300},{-150,30,1,0,300},{850,10,1,0,300}};
     auto*t=nyc_traffic_create(lanes,3);assert(t);
     NYCTrafficPose poses[NYC_TRAFFIC_CAPACITY];
