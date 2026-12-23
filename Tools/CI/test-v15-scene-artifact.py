@@ -114,7 +114,9 @@ class Contract(unittest.TestCase):
 
     def test_source_geometry_texture_and_recovery(self):
         lock=self.bundle()
-        self.assertEqual(scene.verify_bundle(self.root,lock)["staticVariants"],1)
+        receipt=scene.verify_bundle(self.root,lock)
+        self.assertEqual(receipt["staticVariants"],1)
+        self.assertEqual(receipt["stagedFiles"],9)
         for name in ("V15Scenes/prop/lod0.meshbin","V15Scenes/prop/lod0.json","V15Scenes/GPU/source.gpu",
                      "V15Scenes/textures/source.ktx2","V15SceneIntake/RiggedSource/walker/lod0.glb",
                      "V15SceneIntake/Audio/cafe.flac"):
