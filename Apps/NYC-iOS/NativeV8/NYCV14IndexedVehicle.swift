@@ -120,10 +120,16 @@ enum V14IndexedVehicle {
         try require(triangles==j.triangles && triangles>0,"scene triangle total")
         return Candidate(index:j,geometry:geometry,indexData:indexData)
     }
+    /// The production SUV binding is pinned only for its existing authored LOD2.
+    /// Keep all prior families' LOD policy and reject unqualified SUV variants.
+    static func supportsIdentity(vehicle:String,lod:Int)->Bool{
+        if vehicle=="suv"{return lod==2}
+        return ["family-sedan","city-bicycle","sport-motorcycle","light-helicopter","yellow-taxi","city-bus"].contains(vehicle) && (0...2).contains(lod)
+    }
     #if canImport(CryptoKit)
     private static func digest(_ data:Data)->String{SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()}
     static func open(root:URL,vehicle:String,lod:Int,expectedIndexHash:String)throws->Candidate{
-        try require(["family-sedan","city-bicycle","sport-motorcycle","light-helicopter","yellow-taxi","city-bus"].contains(vehicle) && (0...2).contains(lod),"vehicle/LOD")
+        try require(supportsIdentity(vehicle:vehicle,lod:lod),"vehicle/LOD")
         let folder=root.appendingPathComponent(vehicle,isDirectory:true)
         let indexURL=folder.appendingPathComponent("lod\(lod).json"),geometryURL=folder.appendingPathComponent("lod\(lod).meshbin")
         func read(_ u:URL,_ cap:Int)throws->Data{

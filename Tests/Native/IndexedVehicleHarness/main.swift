@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 let hash=String(repeating:"a",count:64),source=String(repeating:"b",count:64)
 var data=Data()
 func word(_ n:UInt32){var x=n.littleEndian;withUnsafeBytes(of:&x){data.append(contentsOf:$0)}}
@@ -29,3 +32,33 @@ invalid=j;invalid["geometry"]=["path":"../lod0.meshbin","bytes":48,"sha256":hash
 rejects("unsafe path"){_=try validate(encode(invalid),original)}
 rejects("digest mismatch"){_=try V14IndexedVehicle.validate(indexData:initial,geometry:original,expectedIndexHash:hash,digest:{_ in source})}
 print("V14 indexed candidate ABI validation PASS")
+
+ // Regression: the actual runtime requests the pinned suv/lod2 pack.
+for family in ["family-sedan","city-bicycle","sport-motorcycle","light-helicopter","yellow-taxi","city-bus"]{
+    for lod in 0...2{precondition(V14IndexedVehicle.supportsIdentity(vehicle:family,lod:lod))}
+}
+precondition(V14IndexedVehicle.supportsIdentity(vehicle:"suv",lod:2))
+for lod in [-1,0,1,3]{precondition(!V14IndexedVehicle.supportsIdentity(vehicle:"suv",lod:lod))}
+for invalid in ["../suv","suv/","SUV","unknown"]{precondition(!V14IndexedVehicle.supportsIdentity(vehicle:invalid,lod:2))}
+#if canImport(CryptoKit)
+func sha(_ bytes:Data)->String{SHA256.hash(data:bytes).map{String(format:"%02x",$0)}.joined()}
+let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+let suv=root.appendingPathComponent("suv",isDirectory:true)
+try FileManager.default.createDirectory(at:suv,withIntermediateDirectories:true)
+defer{try? FileManager.default.removeItem(at:root)}
+var suvIndex=j
+suvIndex["source"]="suv/lod2.glb"
+suvIndex["geometry"]=["path":"lod2.meshbin","bytes":original.count,"sha256":sha(original)]
+let suvBytes=try encode(suvIndex)
+try original.write(to:suv.appendingPathComponent("lod2.meshbin"))
+let indexURL=suv.appendingPathComponent("lod2.json")
+try suvBytes.write(to:indexURL)
+let suvOpened=try V14IndexedVehicle.open(root:root,vehicle:"suv",lod:2,expectedIndexHash:sha(suvBytes))
+precondition(suvOpened.index.source=="suv/lod2.glb" && suvOpened.geometry==original)
+rejects("SUV wrong pin"){_=try V14IndexedVehicle.open(root:root,vehicle:"suv",lod:2,expectedIndexHash:hash)}
+suvIndex["source"]="family-sedan/lod2.glb"
+let wrongIdentity=try encode(suvIndex)
+try wrongIdentity.write(to:indexURL)
+rejects("SUV mismatched source"){_=try V14IndexedVehicle.open(root:root,vehicle:"suv",lod:2,expectedIndexHash:sha(wrongIdentity))}
+#endif
+print("Pinned SUV identity policy PASS")
