@@ -91,6 +91,7 @@ enum V15RoadPackInventory {
     struct Receipt:Decodable {
         let schema,conversionRun,bindingRun:Int
         let sourceCommit:String
+        let producerCommit,recipeSHA256,sourceLockSHA256:String?
         let rows:[Row]
     }
     static let sourcePins:[UInt32:(String,String)]=[
@@ -139,13 +140,29 @@ enum V15RoadPackInventory {
         let raw=try Data(contentsOf:receiptURL)
         try require(raw.count==receiptBytes,"road receipt read extent")
         let receipt=try JSONDecoder().decode(Receipt.self,from:raw)
-        try require(receipt.schema==1 && receipt.sourceCommit=="9687180c5d3c71562059e5bb9ef8c6aff6a208ec" &&
-                    receipt.conversionRun==48207647807,"road receipt provenance")
+        try require(receipt.sourceCommit=="9687180c5d3c71562059e5bb9ef8c6aff6a208ec","road receipt source")
         let expected:Set<UInt32>
-        switch receipt.bindingRun{
-        case 48309739251:expected=[1,4]
-        case 48962103468:expected=Set(sourcePins.keys)
-        default:throw Fault.invalid("road binding run")
+        if receipt.schema==2{
+            // The build pipeline checks the same-run artifact ID, archive
+            // digest, exact producer commit and recipe. At runtime, retain
+            // the fixed source lock / family pins and strict inventory.
+            let producer=receipt.producerCommit ?? ""
+            try require(receipt.bindingRun>0 && receipt.bindingRun<9007199254740992 &&
+                        receipt.bindingRun==receipt.conversionRun &&
+                        ![48207647807,48309739251,48962103468].contains(receipt.bindingRun) &&
+                        producer.utf8.count==40 &&
+                        producer.utf8.allSatisfy{(48...57).contains($0)||(97...102).contains($0)} &&
+                        hex(receipt.recipeSHA256 ?? "") &&
+                        receipt.sourceLockSHA256=="13e9197930591d0ad6c9d60b09209c10015c346e5536b1956904b577bf9548d5",
+                        "rebuilt road provenance")
+            expected=Set(sourcePins.keys)
+        }else{
+            try require(receipt.schema==1 && receipt.conversionRun==48207647807,"road receipt provenance")
+            switch receipt.bindingRun{
+            case 48309739251:expected=[1,4]
+            case 48962103468:expected=Set(sourcePins.keys)
+            default:throw Fault.invalid("road binding run")
+            }
         }
         try require(receipt.rows.count==expected.count && Set(receipt.rows.map(\.family))==expected,"road family census")
         let gpu=root.appendingPathComponent("GPU",isDirectory:true)

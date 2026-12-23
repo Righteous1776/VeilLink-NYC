@@ -22,6 +22,7 @@ on:
       - 'Config/**'
       - 'project.yml'
       - '.github/workflows/v15-protection-readiness.yml'
+      - '.github/workflows/v15-road-asset-binding.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,7 +31,10 @@ concurrency:
   group: v15-protection-readiness-${{ github.ref }}-remediation
   cancel-in-progress: false
 jobs:
+  road-producer:
+    uses: ./.github/workflows/v15-road-asset-binding.yml
   readiness:
+    needs: road-producer
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -38,6 +42,8 @@ jobs:
       - name: Run V15 preservation regression and readiness evidence
         env:
           GH_TOKEN: ${{ github.token }}
+          ROAD_ARTIFACT_ID: ${{ needs.road-producer.outputs.artifact-id }}
+          ROAD_ARTIFACT_DIGEST: ${{ needs.road-producer.outputs.artifact-digest }}
         run: bash Tools/CI/run-v15-apple-readiness.sh
       - uses: actions/upload-artifact@v4
         if: always()

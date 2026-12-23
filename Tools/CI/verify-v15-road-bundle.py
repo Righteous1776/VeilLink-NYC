@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Verify the source-pinned optional road pack, including app membership."""
+import argparse
 import hashlib
+import importlib.util
 import json
 import sys
 from pathlib import Path
+
+sys.dont_write_bytecode = True
 
 MAX = 8 * 1024 * 1024
 PINS = {
@@ -15,6 +19,22 @@ PINS = {
 def require(value, reason):
     if not value:
         raise ValueError(reason)
+def unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, "duplicate JSON field: " + key)
+        result[key] = value
+    return result
+
+
+def reject_constant(value):
+    raise ValueError("nonfinite JSON constant: " + value)
+
+
+def parse(raw):
+    return json.loads(raw, object_pairs_hook=unique_pairs, parse_constant=reject_constant)
+
+
 def read(root, relative, size, digest):
     name = Path(relative)
     require(not name.is_absolute() and ".." not in name.parts, "relative asset path")
@@ -25,17 +45,31 @@ def read(root, relative, size, digest):
     data = file.read_bytes()
     require(hashlib.sha256(data).hexdigest() == digest, f"digest: {name}")
     return data
-def verify(root, expected_binding_run=None):
+spec = importlib.util.spec_from_file_location(
+    "road_rebuild", Path(__file__).with_name("v15-road-rebuild-provenance.py"))
+provenance = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(provenance)
+
+
+def verify(root, expected_binding_run=None, producer_commit=None, recipe=None):
     receipt_path = root / "ROAD_RUNTIME.json"
-    require(receipt_path.is_file() and 0 < receipt_path.stat().st_size <= 32768, "receipt")
-    receipt = json.loads(receipt_path.read_bytes())
-    require(receipt["schema"] == 1 and receipt["sourceCommit"] == "9687180c5d3c71562059e5bb9ef8c6aff6a208ec"
-            and receipt["conversionRun"] == 48207647807, "provenance")
+    require(root.is_dir() and not root.is_symlink(), "regular pack root")
+    require(receipt_path.is_file() and not receipt_path.is_symlink() and 0 < receipt_path.stat().st_size <= 32768, "receipt")
+    receipt = parse(receipt_path.read_bytes())
     rows = receipt["rows"]
     run = receipt["bindingRun"]
-    expected_families = {1, 4} if run == 48309739251 else set(PINS)
-    allowed = {48309739251, 48962103468} if expected_binding_run is None else {expected_binding_run}
-    require(run in allowed, "binding run")
+    if receipt.get("schema") == 2:
+        require(expected_binding_run is not None and producer_commit is not None and recipe is not None,
+                "rebuilt pack requires explicit expected run, commit and recipe")
+        provenance.validate(receipt, expected_binding_run, producer_commit, recipe)
+        expected_families = set(PINS)
+    else:
+        require(producer_commit is None and recipe is None, "legacy pack cannot satisfy rebuilt provenance")
+        require(receipt["schema"] == 1 and receipt["sourceCommit"] == provenance.SOURCE_COMMIT
+                and receipt["conversionRun"] == 48207647807, "provenance")
+        expected_families = {1, 4} if run == 48309739251 else set(PINS)
+        allowed = {48309739251, 48962103468} if expected_binding_run is None else {expected_binding_run}
+        require(run in allowed, "binding run")
     require(len(rows) == len(expected_families) and {x["family"] for x in rows} == expected_families, "families")
     expected = {"ROAD_RUNTIME.json"}
     total = receipt_path.stat().st_size
@@ -50,10 +84,10 @@ def verify(root, expected_binding_run=None):
             payload[key] = read(root, relative, meta["bytes"], meta["sha256"])
             expected.add(relative)
             total += len(payload[key])
-        index = json.loads(payload["index"])
+        index = parse(payload["index"])
         require(index["sourceSHA256"] == pin and index["source"] == f"{asset}/lod2.glb", "source index")
         require(index["geometry"]["sha256"] == hashlib.sha256(payload["geometry"]).hexdigest(), "geometry receipt")
-        texture = json.loads(payload["textureManifest"])
+        texture = parse(payload["textureManifest"])
         require(texture["schema"] == "nyc-gpu-textures.v1", "texture schema")
         require({i["sha256"] for i in index["images"]} == {t["sourceSHA256"] for t in texture["textures"]}, "texture coverage")
         for item in texture["textures"]:
@@ -64,10 +98,18 @@ def verify(root, expected_binding_run=None):
                 expected.add(relative)
                 total += len(data)
     require(total <= MAX, "pack budget")
-    actual = {x.relative_to(root).as_posix() for x in root.rglob("*") if x.is_file()}
+    members = list(root.rglob("*"))
+    require(not any(x.is_symlink() for x in members), "no symlinks in runtime pack")
+    actual = {x.relative_to(root).as_posix() for x in members if x.is_file()}
+    directories = {str(Path(x).parent) for x in expected} - {"."}
+    require({x.relative_to(root).as_posix() for x in members if x.is_dir()} == directories, "exact directory inventory")
     require(expected == actual, "exact bundle inventory")
     print("V15_ROAD_BUNDLE PASS", len(rows), "families", len(actual), "files", total, "bytes")
 if __name__ == "__main__":
-    if len(sys.argv) not in (2, 3):
-        raise SystemExit("usage: verify-v15-road-bundle.py PACK [CI_BINDING_RUN]")
-    verify(Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) == 3 else None)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("pack", type=Path)
+    parser.add_argument("run", type=int, nargs="?")
+    parser.add_argument("--producer-commit")
+    parser.add_argument("--recipe-sha256")
+    args = parser.parse_args()
+    verify(args.pack, args.run, args.producer_commit, args.recipe_sha256)

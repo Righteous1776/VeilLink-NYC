@@ -48,6 +48,11 @@ ABI_MANIFEST_SCHEMA = "nyc-v15-c-abi-manifest.v1"
 ROAD_BINDING_RUN = 48962103468
 ROAD_ARTIFACT = "NYC-V15-Road-Runtime-Expanded"
 ROAD_ROOT = "NativeWorld/V15RoadRuntime"
+_road_spec = importlib.util.spec_from_file_location(
+    "road_staging", Path(__file__).with_name("v15-road-runtime-staging.py"))
+road_staging_tool = importlib.util.module_from_spec(_road_spec)
+_road_spec.loader.exec_module(road_staging_tool)
+
 ROAD_FAMILIES = ("electric-gt", "muscle-car", "supercar", "formula-car")
 ROAD_MISSING_SCOPE = (
     "NativeWorld/V15RoadRuntime is absent from this app build",
@@ -878,7 +883,7 @@ def regression_errors(repo, source_commit, regression, output_dir):
     return errors
 
 
-def road_errors(road_staging, source_commit, inspection):
+def road_errors(road_staging, source_commit, inspection, repo=None):
     errors = []
     if not isinstance(road_staging, dict):
         return ["road staging receipt missing"]
@@ -886,10 +891,26 @@ def road_errors(road_staging, source_commit, inspection):
         errors.append("road staging schema")
     if road_staging.get("sourceCommit") != source_commit:
         errors.append("road staging sourceCommit")
-    if road_staging.get("bindingRun") != ROAD_BINDING_RUN:
-        errors.append("road staging binding run")
-    if road_staging.get("artifactName") != ROAD_ARTIFACT:
-        errors.append("road staging artifact name")
+    rebuilt = road_staging.get("artifactName") == road_staging_tool.REBUILT_ARTIFACT
+    if rebuilt:
+        try:
+            road_staging_tool.validate_rebuilt_identity(road_staging, source_commit, repo)
+        except (ValueError, OSError, KeyError, TypeError) as error:
+            errors.append("rebuilt road staging provenance: " + str(error))
+        app_check = road_staging.get("appVerification")
+        if not isinstance(app_check, dict) or app_check.get("attempted") is not True or \
+                app_check.get("passed") is not True or app_check.get("verifierExit") != 0 or \
+                not is_digest(app_check.get("verifierOutputSHA256"), 64):
+            errors.append("rebuilt road app verifier receipt")
+        if road_staging.get("phase") != "finalized":
+            errors.append("rebuilt road staging phase")
+    else:
+        if road_staging.get("bindingRun") != ROAD_BINDING_RUN:
+            errors.append("road staging binding run")
+        if road_staging.get("artifactName") != ROAD_ARTIFACT:
+            errors.append("road staging artifact name")
+        if "rebuild" in road_staging:
+            errors.append("legacy receipt contains rebuilt evidence")
     if road_staging.get("optionalRuntimePack") is not True:
         errors.append("road staging optional classification")
     if road_staging.get("requiredForBaseAcceptance") is not False:
@@ -940,7 +961,7 @@ def road_errors(road_staging, source_commit, inspection):
         if not isinstance(road_staging.get("scopeImpact"), str) or len(road_staging.get("scopeImpact", "")) < 20:
             errors.append("road staging absent scopeImpact")
     elif status == "staged-verified":
-        if reason != "verified":
+        if reason != ("same-workflow-rebuilt" if rebuilt else "verified"):
             errors.append("road staging verified reason")
         if matching != 1 or probe.get("expired") is not False:
             errors.append("road staging verified probe state")
@@ -963,6 +984,12 @@ def road_errors(road_staging, source_commit, inspection):
             errors.append("road staging verified app inventory digest")
         if road_staging.get("missingScope") != []:
             errors.append("road staging verified missingScope must be empty")
+        if rebuilt:
+            actual = road_staging_tool.inventory_summary(rows)
+            if road_staging.get("stagedInventory") != actual:
+                errors.append("rebuilt staged inventory mismatch")
+            if app_membership.get("expectedRoot") != ROAD_ROOT:
+                errors.append("rebuilt road app root")
     return errors
 
 
@@ -1147,7 +1174,7 @@ def evaluate(repo, app, source_commit, preservation, settings, provenance,
                             "matched": matched})
     check("bundleNoticePreservation", notices_ok, notice_rows)
 
-    road_problems = road_errors(road_staging, source_commit, inspection)
+    road_problems = road_errors(road_staging, source_commit, inspection, repo)
     road_details = {}
     if isinstance(road_staging, dict):
         road_details = {
@@ -1160,6 +1187,9 @@ def evaluate(repo, app, source_commit, preservation, settings, provenance,
             "silentSkip": road_staging.get("silentSkip"),
             "probe": road_staging.get("probe"),
             "verification": road_staging.get("verification"),
+            "appVerification": road_staging.get("appVerification"),
+            "rebuild": road_staging.get("rebuild"),
+            "artifact": road_staging.get("artifact"),
             "appMembership": road_staging.get("appMembership"),
             "missingScope": road_staging.get("missingScope"),
             "scopeImpact": road_staging.get("scopeImpact"),
@@ -1190,6 +1220,7 @@ def evaluate(repo, app, source_commit, preservation, settings, provenance,
             "requiredForBaseAcceptance": road_staging.get("requiredForBaseAcceptance"),
             "silentSkip": road_staging.get("silentSkip"),
             "presentInApp": (road_staging.get("appMembership") or {}).get("presentInApp"),
+            "rebuild": road_staging.get("rebuild"),
             "verified": (road_staging.get("verification") or {}).get("passed"),
             "missingScope": road_staging.get("missingScope"),
             "scopeImpact": road_staging.get("scopeImpact"),

@@ -1,58 +1,53 @@
 name: V15 Road Source Binding
+# Integrated readiness invokes the same producer. Retain manual entrypoint
+# for targeted regeneration; no duplicate push-triggered producer.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/v15-road-asset-binding.yml'
-      - 'Apps/NYC-iOS/NativeV8/NYCV15RoadAssetBinding.swift'
-      - 'Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift'
-      - 'Apps/NYC-iOS/NativeV8/NYCV14VehicleCandidateRenderer.swift'
-      - 'Apps/NYC-iOS/NativeV8/NYCV14VehicleCandidate.metal'
-      - 'Engine/Native/World/NYCV15RoadFleet.h'
-      - 'Tests/Native/RoadFleetProfileDump.cpp'
-      - 'Tests/Native/RoadAssetBindingHarness/**'
-      - 'Tools/CI/extend-v15-road-textures.py'
-      - 'Tools/CI/stage-v15-road-runtime.py'
-      - 'Tools/CI/verify-v15-road-bundle.py'
-      - 'Apps/NYC-iOS/NativeV8/NYCV15RoadRuntimePack.swift'
+  workflow_call:
+    outputs:
+      artifact-id:
+        description: Verified road runtime artifact identifier
+        value: ${{ jobs.source-binding.outputs.artifact-id }}
+      artifact-digest:
+        description: Verified road runtime archive SHA256
+        value: ${{ jobs.source-binding.outputs.artifact-digest }}
 permissions:
   contents: read
   actions: read
 jobs:
   source-binding:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
+    outputs:
+      artifact-id: ${{ steps.pack.outputs.artifact-id }}
+      artifact-digest: ${{ steps.pack.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: NYC-V15-Transport-Converted
-          path: Build/V15Transport
-          run-id: 48207647807
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - run: |
-          clang++ -std=c++20 -Wall -Wextra -Werror Tests/Native/RoadFleetProfileDump.cpp -o /tmp/v15-profile-dump
-          /tmp/v15-profile-dump > Build/V15RoadProfiles.json
-      - name: Convert retained original pickup JPEG images into native ASTC
+          ref: 9687180c5d3c71562059e5bb9ef8c6aff6a208ec
+          path: staging
+          sparse-checkout: |
+            third_party/asset_staging/V15_TRANSPORT_SOURCE_RAIL.zip
+            third_party/asset_staging/V15_TRANSPORT_SOURCE_ROAD.zip
+            third_party/asset_staging/V15_CYBERTRUCK_STYLE_PICKUP.zip
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install original pickup texture conversion toolchain
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y astcenc python3-pil
-          /usr/bin/python3 Tools/CI/extend-v15-road-textures.py Build/V15Transport
-      - name: Actual indexed source geometry, joint and material metrology
-        run: |
-          swiftc -O Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift Apps/NYC-iOS/NativeV8/NYCV15RoadAssetBinding.swift Tests/Native/RoadAssetBindingHarness/main.swift -o /tmp/v15-road-binding
-          /tmp/v15-road-binding Build/V15Transport Build/V15RoadProfiles.json Build/V15RoadBindingReport.json
-      - name: Stage four source-qualified road families
-        run: |
-          python3 Tools/CI/stage-v15-road-runtime.py Build/V15Transport Build Build/NativeWorld/V15RoadRuntime "$GITHUB_RUN_ID"
-          python3 Tools/CI/verify-v15-road-bundle.py Build/NativeWorld/V15RoadRuntime "$GITHUB_RUN_ID"
+      - name: Run source lock conversion, native geometry and road qualification
+        run: bash Tools/CI/build-v15-road-runtime.sh
       - uses: actions/upload-artifact@v4
+        id: pack
         with:
-          name: NYC-V15-Road-Runtime-Expanded
+          name: NYC-V15-Road-Runtime-Rebuilt
           path: Build/NativeWorld/V15RoadRuntime/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V15-Road-Binding-Evidence
@@ -61,11 +56,6 @@ jobs:
             Build/V15RoadBindingReport.json
             Build/V15MuscleCalibration.json
             Build/V15Transport/GPU/GPU_TEXTURE_MANIFEST.json
+            Build/V15Transport/CONVERSION_MANIFEST.json
           if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@v4
-        with:
-          name: NYC-V15-Transport-GPU-Extended
-          path: Build/V15Transport/GPU/
-          if-no-files-found: error
-          retention-days: 7
+          retention-days: 30

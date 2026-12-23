@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Build the qualified low-LOD road runtime from existing converted artifacts."""
+import argparse
 import hashlib
+import importlib.util
 import json
 import sys
 import tempfile
 from pathlib import Path
+
+sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parent
 SELECTED = {"electric-gt": 1, "formula-car": 4}
@@ -32,15 +36,21 @@ def write(root, name, data):
     file.write_bytes(data)
     return {"path": name, "bytes": len(data), "sha256": sha(data)}
 
-def stage(source, evidence, output, binding_run=48309739251):
+def stage(source, evidence, output, binding_run=48309739251, rebuild=None):
     selected = SELECTED if binding_run == 48309739251 else EXPANDED
     require(binding_run == 48309739251 or binding_run > 48620103929, "binding provenance")
+    if rebuild is not None:
+        require(binding_run != 48309739251, "rebuilt pack requires four families")
     require(not output.exists(), "fresh output")
     lock = json.loads((ROOT / "v15-transport-lock.json").read_text())
     converted = json.loads((source / "CONVERSION_MANIFEST.json").read_text())
     texture = json.loads((source / "GPU/GPU_TEXTURE_MANIFEST.json").read_text())
     report = json.loads((evidence / "V15RoadBindingReport.json").read_text())
     catalogue = {x["sourceSHA256"]: x for x in texture["textures"]}
+    require(len(catalogue) == len(texture["textures"]), "duplicate GPU catalogue entries")
+    if rebuild is not None:
+        require(len(converted["records"]) == 28 and len(report) == 13, "rebuilt full conversion and binding census")
+        require(len({(x["id"], x["lod"]) for x in report}) == 13, "duplicate binding records")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         dest = Path(tmp) / "pack"
@@ -55,6 +65,7 @@ def stage(source, evidence, output, binding_run=48309739251):
             record = next(x for x in converted["records"] if x["id"] == asset and x["lod"] == 2)
             fit = next(x for x in report if x["id"] == asset and x["lod"] == 2)
             require(record["sourceSHA256"] == fit["sourceSHA256"] == variant["sha256"], "source lock")
+            require(record["triangles"] == fit["triangles"], "conversion/binding triangle identity")
             require(fit["fit"]["bodyFits"] and fit["fit"]["axlesFit"] and fit["fit"]["forwardVerified"], "body/axle gate")
             require(fit["materialPlan"].startswith("existing native draw plan accepted "), "material gate")
             resident = int(fit["materialPlan"].split()[-2])
@@ -90,8 +101,24 @@ def stage(source, evidence, output, binding_run=48309739251):
                          "index": idx, "geometry": geom, "textureManifest": manifest})
         receipt = {"schema": 1, "sourceCommit": lock["stagingCommit"],
                    "conversionRun": 48207647807, "bindingRun": binding_run, "rows": rows}
+        if rebuild is not None:
+            receipt.update(rebuild, schema=2, conversionRun=binding_run)
         write(dest, "ROAD_RUNTIME.json", (json.dumps(receipt, sort_keys=True, indent=2) + "\n").encode())
+        require(sum(x.stat().st_size for x in dest.rglob("*") if x.is_file()) <= CAP, "receipt-inclusive pack budget")
         dest.rename(output)
     print("V15_ROAD_RUNTIME PASS", len(rows), "qualified low LOD assets", total, "bytes")
 if __name__ == "__main__":
-    stage(*(Path(x) for x in sys.argv[1:4]), int(sys.argv[4]) if len(sys.argv) > 4 else 48309739251)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("evidence", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("binding_run", type=int, nargs="?", default=48309739251)
+    parser.add_argument("--producer-commit")
+    args = parser.parse_args()
+    rebuilt = None
+    if args.producer_commit is not None:
+        spec = importlib.util.spec_from_file_location("road_rebuild", ROOT / "v15-road-rebuild-provenance.py")
+        provenance = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(provenance)
+        rebuilt = provenance.build_receipt(ROOT.parents[1], args.producer_commit, args.binding_run)
+    stage(args.source, args.evidence, args.output, args.binding_run, rebuilt)

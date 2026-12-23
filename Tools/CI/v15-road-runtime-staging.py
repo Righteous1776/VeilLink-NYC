@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
+import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -44,6 +45,11 @@ SCHEMA = "nyc-v15-road-runtime-staging.v1"
 BINDING_RUN = 48962103468
 ARTIFACT = "NYC-V15-Road-Runtime-Expanded"
 ROOT = "NativeWorld/V15RoadRuntime"
+_spec = importlib.util.spec_from_file_location(
+    "road_rebuild", Path(__file__).with_name("v15-road-rebuild-provenance.py"))
+rebuild_provenance = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(rebuild_provenance)
+REBUILT_ARTIFACT = rebuild_provenance.ARTIFACT
 FAMILIES = ("electric-gt", "muscle-car", "supercar", "formula-car")
 MISSING_SCOPE = (
     "NativeWorld/V15RoadRuntime is absent from this app build",
@@ -290,18 +296,19 @@ def inventory_summary(rows):
             "inventorySHA256": canonical_sha256(rows)}
 
 
-def default_verify(repo, destination, run_id):
+def default_verify(repo, destination, run_id, producer_commit=None, recipe=None):
     repo = Path(repo).resolve()
     script = repo / "Tools" / "CI" / "verify-v15-road-bundle.py"
     require(script.is_file() and not script.is_symlink(), "road verifier script missing")
     command = [sys.executable, str(script), str(destination), str(run_id)]
+    if producer_commit is not None:
+        command.extend(["--producer-commit", producer_commit, "--recipe-sha256", recipe])
     done = subprocess.run(command, capture_output=True, text=True, timeout=120,
                           check=False, cwd=repo)
     combined = (done.stdout or "") + (done.stderr or "")
     return {"attempted": True, "passed": done.returncode == 0,
             "verifierExit": done.returncode,
-            "verifierCommand": "python3 Tools/CI/verify-v15-road-bundle.py %s %d" %
-                               (Path(destination).as_posix(), run_id),
+            "verifierCommand": " ".join(["python3", "Tools/CI/verify-v15-road-bundle.py", *command[2:]]),
             "verifierOutputSHA256": hashlib.sha256(combined.encode("utf-8")).hexdigest(),
             "verifierOutputTail": combined[-600:]}
 
@@ -339,16 +346,29 @@ def base_receipt(source_commit, run_id, artifact_name, policy, probe):
 
 
 def stage(repo, source_commit, run_id, artifact_name, artifacts_path, destination,
-          output, fetch=fetch_archive, verify=default_verify, token=None):
+          output, fetch=fetch_archive, verify=default_verify, token=None,
+          rebuilt_artifact_id=None, rebuilt_archive_digest=None):
     require(re.fullmatch(r"[0-9a-f]{40}", source_commit or "") is not None,
             "exact source commit required")
-    require(run_id == BINDING_RUN and artifact_name == ARTIFACT,
-            "road binding run/artifact pin mismatch")
+    rebuilt = artifact_name == REBUILT_ARTIFACT
+    if rebuilt:
+        require(rebuild_provenance.valid_run(run_id), "rebuilt binding run invalid")
+        require(type(rebuilt_artifact_id) is int and rebuilt_artifact_id > 0,
+                "rebuilt artifact ID required from producer job")
+        require(rebuild_provenance.hex_string(rebuilt_archive_digest, 64),
+                "rebuilt archive digest required from producer job")
+        expected = rebuild_provenance.build_receipt(repo, source_commit, run_id)
+    else:
+        require(run_id == BINDING_RUN and artifact_name == ARTIFACT and
+                rebuilt_artifact_id is None and rebuilt_archive_digest is None,
+                "road binding run/artifact pin mismatch")
+        expected = None
     policy = validate_repo_policy(repo)
     payload = read_json(artifacts_path)
     selected = select_artifact(payload, artifact_name, run_id)
     receipt = base_receipt(source_commit, run_id, artifact_name, policy, selected["probe"])
     if selected["status"] == "optional-absent":
+        require(not rebuilt, "same-workflow rebuilt pack is absent or expired")
         receipt.update(status="optional-absent", reason=selected["reason"],
                        artifact={"artifactId": selected["probe"]["artifactId"],
                                  "expired": selected["probe"]["expired"],
@@ -359,14 +379,24 @@ def stage(repo, source_commit, run_id, artifact_name, artifacts_path, destinatio
         write_receipt(output, receipt)
         return receipt
     candidate = selected["candidate"]
+    if rebuilt:
+        require(candidate["artifactId"] == rebuilt_artifact_id, "rebuilt producer artifact ID mismatch")
     destination = Path(destination)
     repo = Path(repo).resolve()
     require(destination.resolve().is_relative_to((repo / "Build" / "NativeWorld").resolve()),
             "destination must be under repo Build/NativeWorld")
     raw = fetch(candidate["archiveDownloadURL"], token)
     archive_sha = hashlib.sha256(raw).hexdigest()
+    if rebuilt:
+        require(archive_sha == rebuilt_archive_digest, "rebuilt producer archive digest mismatch")
+        require(len(raw) == candidate["sizeInBytes"], "rebuilt producer archive extent mismatch")
     extract_archive(raw, destination)
-    verification = verify(repo, destination, run_id)
+    if rebuilt:
+        inner = read_json(destination / "ROAD_RUNTIME.json", limit=32768)
+        rebuild_provenance.validate(inner, run_id, source_commit, expected["recipeSHA256"])
+        verification = verify(repo, destination, run_id, source_commit, expected["recipeSHA256"])
+    else:
+        verification = verify(repo, destination, run_id)
     if not verification.get("passed") or verification.get("verifierExit") != 0:
         raise ValueError("road runtime artifact verification failed: " +
                          str(verification.get("verifierOutputTail", "")))
@@ -388,8 +418,43 @@ def stage(repo, source_commit, run_id, artifact_name, artifacts_path, destinatio
         missingScope=[],
         scopeImpact="Optional road runtime pack staged and source-pin verified for this build.",
     )
+    if rebuilt:
+        receipt["reason"] = "same-workflow-rebuilt"
+        receipt["rebuild"] = {**expected, "runId": run_id,
+                              "artifactId": rebuilt_artifact_id,
+                              "archiveSHA256": rebuilt_archive_digest}
     write_receipt(output, receipt)
     return receipt
+
+
+def validate_rebuilt_identity(receipt, source_commit, repo=None):
+    rebuild = receipt.get("rebuild")
+    artifact = receipt.get("artifact")
+    probe = receipt.get("probe")
+    require(all(isinstance(x, dict) for x in (rebuild, artifact, probe)), "rebuilt evidence missing")
+    run = receipt.get("bindingRun")
+    require(receipt.get("artifactName") == REBUILT_ARTIFACT and
+            receipt.get("reason") == "same-workflow-rebuilt" and
+            receipt.get("status") == "staged-verified", "rebuilt evidence status")
+    require(rebuild_provenance.valid_run(run) and rebuild.get("runId") == probe.get("runId") == run,
+            "rebuilt evidence run")
+    require(rebuild.get("producerCommit") == source_commit == receipt.get("sourceCommit") and
+            rebuild.get("sourceLockSHA256") == rebuild_provenance.LOCK_SHA256 and
+            rebuild_provenance.hex_string(rebuild.get("recipeSHA256"), 64), "rebuilt evidence provenance")
+    artifact_id = rebuild.get("artifactId")
+    require(type(artifact_id) is int and artifact_id > 0 and
+            artifact_id == artifact.get("artifactId") == probe.get("artifactId"), "rebuilt evidence artifact ID")
+    require(probe.get("artifactName") == REBUILT_ARTIFACT and probe.get("apiOk") is True and
+            probe.get("matchingCount") == 1 and probe.get("expired") is False,
+            "rebuilt evidence API selection")
+    require(rebuild_provenance.hex_string(rebuild.get("archiveSHA256"), 64) and
+            rebuild["archiveSHA256"] == artifact.get("archiveSHA256"), "rebuilt evidence archive digest")
+    require(type(artifact.get("archiveBytes")) is int and 0 < artifact["archiveBytes"] <= MAX_ARCHIVE and
+            artifact["archiveBytes"] == probe.get("sizeInBytes"), "rebuilt evidence archive extent")
+    if repo is not None:
+        expected = rebuild_provenance.build_receipt(repo, source_commit, run)
+        require(rebuild["recipeSHA256"] == expected["recipeSHA256"], "rebuilt evidence recipe mismatch")
+    return rebuild
 
 
 def finalize(repo, source_commit, app, receipt_path, output):
@@ -398,8 +463,13 @@ def finalize(repo, source_commit, app, receipt_path, output):
     receipt = read_json(receipt_path)
     require(receipt.get("schema") == SCHEMA, "road staging receipt schema")
     require(receipt.get("sourceCommit") == source_commit, "road staging sourceCommit")
-    require(receipt.get("bindingRun") == BINDING_RUN, "road staging binding run")
-    require(receipt.get("artifactName") == ARTIFACT, "road staging artifact name")
+    if receipt.get("artifactName") == REBUILT_ARTIFACT:
+        rebuilt = validate_rebuilt_identity(receipt, source_commit, repo)
+    else:
+        require(receipt.get("bindingRun") == BINDING_RUN, "road staging binding run")
+        require(receipt.get("artifactName") == ARTIFACT, "road staging artifact name")
+        require("rebuild" not in receipt, "legacy receipt cannot represent rebuilt evidence")
+        rebuilt = None
     require(receipt.get("optionalRuntimePack") is True
             and receipt.get("requiredForBaseAcceptance") is False
             and receipt.get("silentSkip") is False, "road optional policy flags")
@@ -419,6 +489,11 @@ def finalize(repo, source_commit, app, receipt_path, output):
         require(summary == staged,
                 "road staged tree and app tree differ in count/bytes/digest")
         require(receipt.get("missingScope") == [], "road staged missingScope not empty")
+        if rebuilt is not None:
+            check = default_verify(repo, Path(app) / ROOT, rebuilt["runId"],
+                                   source_commit, rebuilt["recipeSHA256"])
+            require(check["passed"], "rebuilt road pack final verifier failed: " + check["verifierOutputTail"])
+            receipt["appVerification"] = check
         membership = {"verified": True, "presentInApp": True, "expectedRoot": ROOT,
                       **summary}
     else:
@@ -452,6 +527,8 @@ def main():
     stage_parser.add_argument("--artifacts-json", type=Path, required=True)
     stage_parser.add_argument("--destination", type=Path, required=True)
     stage_parser.add_argument("--output", type=Path, required=True)
+    stage_parser.add_argument("--rebuilt-artifact-id", type=int)
+    stage_parser.add_argument("--rebuilt-archive-digest")
     final_parser = sub.add_parser("finalize")
     final_parser.add_argument("--repo", type=Path, required=True)
     final_parser.add_argument("--source-commit", required=True)
@@ -462,7 +539,9 @@ def main():
     if args.command == "stage":
         receipt = stage(args.repo, args.source_commit, args.run_id, args.artifact_name,
                         args.artifacts_json, args.destination, args.output,
-                        token=os.environ.get("GH_TOKEN", ""))
+                        token=os.environ.get("GH_TOKEN", ""),
+                        rebuilt_artifact_id=args.rebuilt_artifact_id,
+                        rebuilt_archive_digest=args.rebuilt_archive_digest)
         print(json.dumps({"status": receipt["status"], "reason": receipt["reason"],
                           "bindingRun": receipt["bindingRun"],
                           "silentSkip": receipt["silentSkip"],

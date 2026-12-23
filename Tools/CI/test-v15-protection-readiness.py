@@ -403,7 +403,14 @@ def workflow_contract_test():
     assert "Build/RoadRuntimeStaging.json" in workflow
     assert "v15-road-runtime-staging.py" in runner
     assert "--road-staging Build/RoadRuntimeStaging.json" in runner
-    assert "road runtime artifact listing API failed; refusing silent skip" in runner
+    assert "same-workflow road artifact listing API failed" in runner
+    assert "needs: road-producer" in workflow
+    assert "uses: ./.github/workflows/v15-road-asset-binding.yml" in workflow
+    assert "needs.road-producer.outputs.artifact-id" in workflow
+    assert "needs.road-producer.outputs.artifact-digest" in workflow
+    assert '--run-id "$GITHUB_RUN_ID"' in runner
+    assert 'test "$ROAD_STATUS" = "staged-verified"' in runner
+    assert "48962103468" not in runner
     assert "rm -rf Build/NativeWorld/V15RoadRuntime" not in runner
 
 
