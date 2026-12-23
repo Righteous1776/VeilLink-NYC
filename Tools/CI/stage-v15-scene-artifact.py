@@ -135,6 +135,8 @@ def verify_bundle(root, lock):
             require(asset["path"] not in assets and asset["license"] == "CC0-1.0", "source lock identity")
             assets[asset["path"]] = asset
     intake_root, converted = root/"V15SceneIntake", root/"V15Scenes"
+    expected = {"V15SceneIntake/INTAKE.json", "V15Scenes/CONVERSION_MANIFEST.json",
+                "V15Scenes/GPU/GPU_TEXTURE_MANIFEST.json"}
     intake = json_read(intake_root/"INTAKE.json")
     require(intake["stagingCommit"] == lock["stagingCommit"], "original staging commit")
     source_rows, static = set(), {}
@@ -157,6 +159,7 @@ def verify_bundle(root, lock):
             require(path.parts[0] == folder and entry["classification"] == classification,
                     "retained original classification")
             pinned_file(intake_root, entry["path"], pin["sha256"], pin["bytes"])
+            expected.add("V15SceneIntake/" + path.as_posix())
     require(source_rows == set(assets), "incomplete original scene intake")
     manifest = json_read(converted/"CONVERSION_MANIFEST.json")
     converted_sources = set()
@@ -168,8 +171,12 @@ def verify_bundle(root, lock):
         require(row["sourceSHA256"] == pin["sha256"] and row["sourceBytes"] == pin["bytes"]
                 and row["id"] == name.split("/")[0] and row["lod"] == pin["lod"]
                 and row["geometry"] == stem+".meshbin" and row["index"] == stem+".json", "conversion source identity")
+        geometry = relative(row["geometry"])
+        index = relative(row["index"])
         pinned_file(converted, row["geometry"], row["geometrySHA256"], row["geometryBytes"])
+        expected.add("V15Scenes/" + geometry.as_posix())
         idx = json_read(pinned_file(converted, row["index"], row["indexSHA256"]))
+        expected.add("V15Scenes/" + index.as_posix())
         require(idx["sourceSHA256"] == pin["sha256"] and idx["source"] == name
                 and idx["triangles"] == row["triangles"] and row["triangles"] > 0
                 and idx["geometry"]["sha256"] == row["geometrySHA256"]
@@ -180,7 +187,9 @@ def verify_bundle(root, lock):
     for texture in manifest["textures"]:
         key = texture["sha256"]
         require(key not in texture_inputs, "duplicate texture source")
+        path = relative(texture["path"])
         pinned_file(converted, texture["path"], key, texture["bytes"])
+        expected.add("V15Scenes/" + path.as_posix())
         texture_inputs.add(key)
         if texture["mimeType"] == "image/ktx2":
             gpu_expected.add(key)
@@ -189,11 +198,23 @@ def verify_bundle(root, lock):
     for texture in gpu["textures"]:
         key = texture["sourceSHA256"]
         require(key in gpu_expected and key not in gpu_inputs, "GPU source texture identity")
+        path = relative(texture["path"])
         pinned_file(converted/"GPU", texture["path"], texture["sha256"], texture["bytes"])
+        expected.add("V15Scenes/GPU/" + path.as_posix())
         gpu_inputs.add(key)
     require(gpu_inputs == gpu_expected and bool(gpu_expected), "incomplete texture conversion")
+    # Reject any unverified extra content in the staged tree, including
+    # unexpected static sources or helper files that were not locked.
+    actual = set()
+    for path in root.rglob("*"):
+        require(not path.is_symlink(), "staged symlink")
+        if path.is_file():
+            actual.add(path.relative_to(root).as_posix())
+        else:
+            require(path.is_dir(), "unexpected staged node")
+    require(actual == expected, "unexpected or missing staged files")
     return {"originals":len(assets),"staticVariants":len(static),"textures":len(gpu_inputs),
-            "originalStagingCommit":lock["stagingCommit"]}
+            "originalStagingCommit":lock["stagingCommit"],"stagedFiles":len(actual)}
 
 def main():
     parser = argparse.ArgumentParser()

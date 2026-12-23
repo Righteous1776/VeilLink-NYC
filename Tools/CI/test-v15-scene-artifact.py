@@ -141,5 +141,45 @@ class Contract(unittest.TestCase):
         with self.assertRaises(ValueError):
             scene.verify_bundle(self.root,lock)
 
+    def test_unexpected_extra_file_rejected_and_recovery(self):
+        lock=self.bundle()
+        extra=self.write("V15Scenes/extra/unverified.txt",b"smuggled")
+        with self.assertRaises(ValueError):
+            scene.verify_bundle(self.root,lock)
+        extra.unlink()
+        extra.parent.rmdir()
+        self.assertEqual(scene.verify_bundle(self.root,lock)["staticVariants"],1)
+        static=self.write("V15SceneIntake/StaticSource/prop/lod0.glb",b"original")
+        with self.assertRaises(ValueError):
+            scene.verify_bundle(self.root,lock)
+        static.unlink()
+        static.parent.rmdir()
+        static.parent.parent.rmdir()
+        self.assertEqual(scene.verify_bundle(self.root,lock)["originals"],3)
+
+    def test_world_interaction_trigger_covers_scene_inputs(self):
+        workflow=Path(__file__).resolve().parents[2]/".github/workflows/v15-world-interaction.yml"
+        text=workflow.read_text()
+        required=[
+            "Apps/NYC-iOS/NativeV8/**",
+            "Tests/Native/UITests/**",
+            "Tools/CI/prepare-v15-scenes.py",
+            "Tools/CI/convert-v15-transport.mjs",
+            "Tools/CI/transcode-v15-transport.mjs",
+            "Tools/CI/v15-scenes-lock.json",
+            "Tests/Native/TransportAssetHarness/**",
+            "Tools/CI/stage-v15-scene-artifact.py",
+            "Tools/CI/test-v15-scene-artifact.py",
+            "Tools/CI/stage-v15-retail-props.py",
+            "Tools/CI/analyze-v15-care-navigation.py",
+            "Tools/CI/analyze-v15-civic.py",
+            "Tools/WorldCompiler/prepare-app-icon.py",
+            "project.yml",
+            "Assets/**",
+        ]
+        for entry in required:
+            with self.subTest(entry=entry):
+                self.assertIn("'" + entry + "'",text)
+
 if __name__=="__main__":
     unittest.main()
