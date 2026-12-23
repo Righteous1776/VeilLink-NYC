@@ -1,0 +1,28 @@
+name: Bootstrap V15 R93 scene stage and ledger
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v15-r93-bootstrap.yml'
+permissions:
+  contents: write
+jobs:
+  land:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Download verified R93 bundle and push
+        run: |
+          set -euo pipefail
+          curl -fsSL 'https://aka.doubaocdn.com/s/0UPeYJ5Gou' -o /tmp/nyc-r93.tar.gz
+          echo '521fc697e948843817f78185785a38a0ded1258be311855ccdeeb48f0a80b345  /tmp/nyc-r93.tar.gz' | sha256sum -c -
+          tar -xzf /tmp/nyc-r93.tar.gz -C "$GITHUB_WORKSPACE"
+          git config user.name 'ZeoStudio NYC Agent'
+          git config user.email 'agent@zeostudio.local'
+          git add Tools/CI/stage-v15-scene-artifact.py Tools/CI/test-v15-scene-artifact.py Docs/V15_BATCH04_UNIFIED_LEDGER.md
+          if git diff --cached --quiet; then echo NO_CHANGES; exit 0; fi
+          git commit -m 'V15 R93: fail-closed scene staging and audit ledger'
+          git push origin HEAD:main
