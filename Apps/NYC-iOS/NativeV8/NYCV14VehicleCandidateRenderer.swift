@@ -201,31 +201,27 @@ final class V14VehicleCandidateRenderer {
     func draw(encoder:MTLRenderCommandEncoder,pose:simd_float4x4,params:SIMD4<Float>,mode:SIMD4<Float>,camera:SIMD3<Float>,overrides:[Int:V14VehicleDrawPlan.Matrix],transparent:Bool,paint:Int?=nil,night:Float=0,brake:Float=0,instances:[V14VehicleDrawPlan.TrafficInstance]=[])throws->Int{
         guard instances.isEmpty || !transparent else{throw V14VehicleDrawPlan.Fault.invalid("traffic glass batch")}
         let matrices=try plan.worldMatrices(overrides:overrides)
-        var draws=transparent ? plan.transparent:plan.opaque
-        if transparent{
-            func distance(_ draw:V14VehicleDrawPlan.Draw)->Float{
-                guard let local=matrices[draw.node] else{return 0}
-                let p=pose*matrix(rootFit*local)*SIMD4<Float>(0,0,0,1)
-                return simd_length_squared(SIMD3<Float>(p.x,p.y,p.z)-camera)
-            }
-            draws.sort{distance($0)>distance($1)}
-        }
-        // Reject every invalid transform before any draw is submitted.
+        let draws=transparent ? plan.transparent:plan.opaque
+        // Preflight each transform once before emitting any draw. Reuse it
+        // for depth ordering, handedness and the actual encoded model.
+        var prepared=[(draw:V14VehicleDrawPlan.Draw,model:simd_float4x4,determinant:Float,distance:Float)]()
+        prepared.reserveCapacity(draws.count)
         for draw in draws{
             guard let local=matrices[draw.node] else{throw V14VehicleDrawPlan.Fault.invalid("draw node")}
-            let determinant=simd_determinant(pose*matrix(rootFit*local))
+            let model=pose*matrix(rootFit*local),determinant=simd_determinant(model)
             guard determinant.isFinite && abs(determinant)>1e-12 else{throw V14VehicleDrawPlan.Fault.invalid("singular model")}
+            let p=model*SIMD4<Float>(0,0,0,1)
+            let distance=transparent ? simd_length_squared(SIMD3<Float>(p.x,p.y,p.z)-camera):0
+            prepared.append((draw,model,determinant,distance))
         }
+        if transparent{prepared.sort{$0.distance>$1.distance}}
         encoder.setRenderPipelineState(instances.isEmpty ? (transparent ? blend:solid):instancedSolid)
         if !instances.isEmpty{try bindTraffic(instances,encoder:encoder)}
         encoder.setDepthStencilState(transparent ? readDepth:writeDepth)
         let keys=["baseColor","metallicRoughness","normal","occlusion","emissive"]
         var count=0
-        for draw in draws{
-            guard let local=matrices[draw.node] else{throw V14VehicleDrawPlan.Fault.invalid("draw node")}
-            let model=pose*matrix(rootFit*local)
-            let determinant=simd_determinant(model)
-            guard determinant.isFinite && abs(determinant)>1e-12 else{throw V14VehicleDrawPlan.Fault.invalid("singular model")}
+        for item in prepared{
+            let draw=item.draw,model=item.model,determinant=item.determinant
             let m=plan.materials[draw.material]
             var flags:UInt32=0
             for (i,key) in keys.enumerated(){

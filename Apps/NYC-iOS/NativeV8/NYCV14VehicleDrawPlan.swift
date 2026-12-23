@@ -148,6 +148,8 @@ enum V14VehicleDrawPlan {
         let geometryBytes,textureBytes:Int
         var residentBytes:Int{geometryBytes+textureBytes}
         func worldMatrices(overrides:[Int:Matrix])throws->[Int:Matrix]{
+            // Source matrices were qualified once during immutable plan construction.
+            if overrides.isEmpty{return nodes.mapValues(\.world)}
             // Overrides are local transforms; untouched parents and descendants
             // keep their source hierarchy, including mesh dequantization scale.
             var out=[Int:Matrix]()

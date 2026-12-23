@@ -6,12 +6,20 @@ on:
       - 'Apps/NYC-iOS/NativeV8/NYCV15RetailEntrance.swift'
       - 'Tests/Native/UITests/NYCV10UITests.swift'
       - '.github/workflows/v15-world-interaction.yml'
+      - '.github/workflows/v15-scene-assets.yml'
+      - 'Tools/CI/*v15-scenes*'
+      - 'Tools/CI/stage-v15-scene-artifact.py'
+      - 'Tools/CI/test-v15-scene-artifact.py'
+      - 'Tools/CI/stage-v15-retail-props.py'
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
+  scene-producer:
+    uses: ./.github/workflows/v15-scene-assets.yml
   world-interaction:
+    needs: scene-producer
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -73,13 +81,15 @@ jobs:
               json.dumps({"files":inventory,"bytes":total},sort_keys=True,indent=2)+"\n")
           shutil.rmtree(root)
           PY
-      - uses: actions/download-artifact@v4
-        with:
-          artifact-ids: 16241322543
-          run-id: 48213389101
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          merge-multiple: true
-          path: Build/V15SceneConverted
+      - name: Verify and stage exact same-run original scene conversion
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCENE_ARTIFACT_ID: ${{ needs.scene-producer.outputs.artifact-id }}
+          SCENE_ARTIFACT_DIGEST: ${{ needs.scene-producer.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          python3 Tools/CI/test-v15-scene-artifact.py
+          python3 Tools/CI/stage-v15-scene-artifact.py --artifact-id "$SCENE_ARTIFACT_ID" --digest "$SCENE_ARTIFACT_DIGEST" --run-id "$GITHUB_RUN_ID" --commit "$GITHUB_SHA" --destination Build/V15SceneConverted --receipt Build/WorldInteractionEvidence/scene-artifact.json
       - name: Stage pinned original V15 venue assets
         run: |
           set -euo pipefail
@@ -103,7 +113,7 @@ jobs:
           DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")))')
           xcrun simctl boot "$DEVICE" || true
           xcrun simctl bootstatus "$DEVICE" -b
-          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$DEVICE" CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/WorldInteractionDerived -resultBundlePath Build/WorldInteraction.xcresult -parallel-testing-enabled NO -only-testing:NYCV10UITests/NYCV10UITests/testCandidatePavilionEntryAndReturn test
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$DEVICE" CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/WorldInteractionDerived -resultBundlePath Build/WorldInteraction.xcresult -parallel-testing-enabled NO -only-testing:NYCV10UITests/NYCV10UITests/testCandidatePavilionEntryAndReturn -only-testing:NYCV10UITests/NYCV10UITests/testV14SettingsLanguageAndAudioControls test
       - name: Verify current compiled app resource equality
         run: |
           python3 - <<'PY'

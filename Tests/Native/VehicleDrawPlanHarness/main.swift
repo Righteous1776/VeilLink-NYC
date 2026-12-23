@@ -181,6 +181,8 @@ if args.count==4 && args[1]=="--sedan"{
         let plan=try V14VehicleDrawPlan.build(candidate:candidate,textures:tex,budget:64*1024*1024)
         let matrices=try plan.worldMatrices(overrides:[:])
         precondition(plan.nodes.allSatisfy{matrices[$0.key]==$0.value.world})
+        let recomputed=try plan.worldMatrices(overrides:plan.nodes.mapValues(\.local))
+        precondition(recomputed==matrices,"static fast path must equal full hierarchy recomputation")
         let moving=r["requiredNodes"] as! [String]
         precondition(moving.allSatisfy{n in plan.nodes.values.contains{$0.name==n}})
         maxResident=max(maxResident,plan.residentBytes);totalDraws+=plan.opaque.count+plan.transparent.count;glass+=plan.transparent.count

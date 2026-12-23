@@ -1,17 +1,21 @@
 name: V15 Scene Asset Conversion
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/v15-scene-assets.yml'
-      - 'Tools/CI/*v15-scenes*'
+  workflow_call:
+    outputs:
+      artifact-id:
+        value: ${{ jobs.scenes.outputs.artifact-id }}
+      artifact-digest:
+        value: ${{ jobs.scenes.outputs.artifact-digest }}
 permissions:
   contents: read
 jobs:
   scenes:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    outputs:
+      artifact-id: ${{ steps.pack.outputs.artifact-id }}
+      artifact-digest: ${{ steps.pack.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -36,6 +40,7 @@ jobs:
           /tmp/v15-scenes Build/V15Scenes scenes
       - run: node Tools/CI/transcode-v15-transport.mjs Build/V15Scenes
       - uses: actions/upload-artifact@v4
+        id: pack
         with:
           name: NYC-V15-Scenes-Converted
           path: |
