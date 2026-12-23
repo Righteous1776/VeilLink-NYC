@@ -8,6 +8,7 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -221,6 +222,32 @@ class RoadStagingTest(unittest.TestCase):
                     "verifierCommand": "fixture", "verifierOutputSHA256": "e" * 64,
                     "verifierOutputTail": "digest mismatch"})
         self.assertFalse(self.output.exists())
+
+    def test_storage_redirect_does_not_forward_github_credentials(self):
+        url = "https://api.github.com/repos/Righteous1776/VeilLink-NYC/actions/artifacts/17637127694/zip"
+        req = road.artifact_request(url, "fixture-token")
+        self.assertEqual(req.get_header("Authorization"), "Bearer fixture-token")
+        req.add_header("Cookie", "fixture-cookie")
+        req.add_header("Proxy-Authorization", "fixture-proxy")
+        handler = road.ArtifactRedirectHandler()
+        signed = "https://artifact-storage.example.invalid/blob?signature=fixture"
+        out = handler.redirect_request(req, None, 302, "Found", {}, signed)
+        self.assertEqual(out.full_url, signed)
+        self.assertFalse({"authorization", "cookie", "proxy-authorization"} &
+                         {key.lower() for key, _ in out.header_items()})
+        # Even if a caller accidentally used a normal redirected header
+        # instead of add_unredirected_header, it must not reach storage.
+        normal = urllib.request.Request(url, headers={"Authorization": "Bearer fixture"})
+        redirected = handler.redirect_request(normal, None, 302, "Found", {}, signed)
+        self.assertFalse(redirected.has_header("Authorization"))
+        for bad in ("http://storage.example.invalid/blob", "https://user:pass@storage.example.invalid/blob"):
+            with self.assertRaises(ValueError):
+                handler.redirect_request(req, None, 302, "Found", {}, bad)
+        for bad_api in ("https://api.github.com.evil.invalid/repos/Righteous1776/VeilLink-NYC/actions/artifacts/1/zip",
+                        "https://api.github.com/repos/other/project/actions/artifacts/1/zip",
+                        url + "?wrong=true", "http://api.github.com/repos/Righteous1776/VeilLink-NYC/actions/artifacts/1/zip"):
+            with self.assertRaises(ValueError):
+                road.artifact_request(bad_api, "fixture-token")
 
     def test_unsafe_zip_rejected(self):
         bad = io.BytesIO()

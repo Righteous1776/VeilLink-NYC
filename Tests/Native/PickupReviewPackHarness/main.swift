@@ -143,6 +143,35 @@ struct CoResidentRoadReceipt:Decodable{
     let rows:[Row]
 }
 let roadRoot=URL(fileURLWithPath:CommandLine.arguments[3])
+if receipt.schema==2{
+    try V15PickupReviewPack.bindRoad(receipt,root:roadRoot,digest:sha)
+    var wrongRoad=try JSONSerialization.jsonObject(with:original) as! [String:Any]
+    wrongRoad["roadReceiptSHA256"]=String(repeating:"0",count:64)
+    try JSONSerialization.data(withJSONObject:wrongRoad).write(to:receiptURL)
+    try Data(contentsOf:root.appendingPathComponent("lod0.meshbin")).write(to:geometryURL)
+    let wrong=try V15PickupReviewPack.open(root:scratch,digest:sha)
+    try reject{try V15PickupReviewPack.bindRoad(wrong.receipt,root:roadRoot,digest:sha)}
+    try original.write(to:receiptURL)
+    // Preserve existing exact source, texture, memory, and rig constraints.
+    // Mutate new provenance fields one at a time then restore the same bytes.
+    try original.write(to:receiptURL)
+    try Data(contentsOf:root.appendingPathComponent("lod0.meshbin")).write(to:geometryURL)
+    let fields:[(String,Any)]=[
+        ("schema",3),("graftRun",0),("gpuRun",receipt.gpuRun+1),
+        ("producerCommit","invalid"),("recipeSHA256","bad"),
+        ("sourceLockSHA256",String(repeating:"0",count:64)),
+        ("sourceCommit",String(repeating:"0",count:40)),("roadReceiptSHA256","broken")
+    ]
+    for (key,value) in fields{
+        var changed=try JSONSerialization.jsonObject(with:original) as! [String:Any]
+        changed[key]=value
+        try JSONSerialization.data(withJSONObject:changed).write(to:receiptURL)
+        try reject{_ = try V15PickupReviewPack.open(root:scratch,digest:sha)}
+        try original.write(to:receiptURL)
+        _ = try V15PickupReviewPack.open(root:scratch,digest:sha)
+    }
+    print("V15_PICKUP_REBUILT_PROVENANCE PASS same run and 9 negative/recovery cases")
+}
 let inventory=try V15RoadPackInventory.inspect(root:roadRoot,digest:sha)
 let roadReceipt=try JSONDecoder().decode(CoResidentRoadReceipt.self,
     from:Data(contentsOf:roadRoot.appendingPathComponent("ROAD_RUNTIME.json")))

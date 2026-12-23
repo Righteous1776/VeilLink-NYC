@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Fail-closed verifier for the isolated pickup review artifact, not admission."""
+import argparse
 import hashlib
+import importlib.util
 import json
 import re
 import sys
@@ -46,12 +48,42 @@ def verify_mips(entry):
     check(offset==entry["bytes"],"texture extent")
     return offset
 
-def verify(root):
+spec=importlib.util.spec_from_file_location("pickup_provenance",
+    Path(__file__).with_name("v15-pickup-rebuild-provenance.py"))
+provenance=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(provenance)
+
+
+def pairs(rows):
+    result={}
+    for key,value in rows:
+        check(key not in result,"duplicate JSON key "+key)
+        result[key]=value
+    return result
+
+
+def invalid_constant(value):
+    raise ValueError("nonfinite JSON constant "+value)
+
+
+def parse(raw):
+    return json.loads(raw,object_pairs_hook=pairs,parse_constant=invalid_constant)
+
+
+def verify(root,run=None,commit=None,recipe=None,road_receipt_sha=None):
     check(root.is_dir() and not root.is_symlink(),"pickup pack root")
-    receipt=json.loads(regular(root,"PICKUP_REVIEW_PACK.json",128*1024))
-    check(receipt["schema"]==1 and receipt["graftRun"]==49116991649 and receipt["gpuRun"]==49115942310 and
-          receipt["recipe"]==RECIPE and receipt["triangles"]==18175 and receipt["runtimeAdmitted"] is False and
-          receipt["fullTextureMips"] is True and receipt["payloadBytes"]==18018897,"pinned receipt")
+    receipt=parse(regular(root,"PICKUP_REVIEW_PACK.json",128*1024))
+    if receipt.get("schema")==2:
+        check(all(x is not None for x in (run,commit,recipe,road_receipt_sha)),
+              "rebuilt pack requires explicit expected producer identity")
+        provenance.validate(receipt,run,commit,recipe,road_receipt_sha)
+    else:
+        check(all(x is None for x in (run,commit,recipe,road_receipt_sha)) and
+              receipt["schema"]==1 and receipt["graftRun"]==49116991649 and
+              receipt["gpuRun"]==49115942310,"historical receipt provenance")
+    check(receipt["recipe"]==RECIPE and receipt["triangles"]==18175 and
+          receipt["runtimeAdmitted"] is False and receipt["fullTextureMips"] is True and
+          receipt["payloadBytes"]==18018897,"pinned receipt")
     check(receipt["bodySourceSHA256"]==BODY and receipt["donorSourceSHA256"]==DONOR and
           hexsha(receipt["derivedSourceSHA256"]) and receipt["derivedSourceSHA256"] not in (BODY,DONOR),"source pins")
     entries=receipt["files"]
@@ -64,7 +96,7 @@ def verify(root):
         check(len(data)==f["bytes"] and digest(data)==f["sha256"],"file identity "+f["path"])
         raw[f["path"]]=data
     check(FIXED.issubset(raw),"fixed file membership")
-    manifest=json.loads(raw["GPU_TEXTURE_MANIFEST.json"])
+    manifest=parse(raw["GPU_TEXTURE_MANIFEST.json"])
     check(manifest["schema"]=="nyc-gpu-textures.v1" and manifest["status"]=="offline_transcoded_not_device_uploaded","GPU ABI")
     textures=manifest["textures"]
     check(len(textures)==6 and len({x["sourceSHA256"] for x in textures})==6,"texture census")
@@ -76,12 +108,14 @@ def verify(root):
         check(name in raw and digest(raw[name])==tex["sha256"] and len(raw[name])==verify_mips(tex),"GPU payload")
         expected.add(name)
     check(set(raw)==expected,"exact texture membership")
-    actual=set()
+    actual=set();directories=set()
     for path in root.rglob("*"):
         check(not path.is_symlink(),"unexpected link")
         if path.is_file():actual.add(path.relative_to(root).as_posix())
-    check(actual==expected|{"PICKUP_REVIEW_PACK.json"},"exact directory membership")
-    index=json.loads(raw["lod0.json"]);graft=json.loads(raw["PICKUP_WHEEL_GRAFT.json"])
+        elif path.is_dir():directories.add(path.relative_to(root).as_posix())
+        else:raise ValueError("unexpected special file")
+    check(actual==expected|{"PICKUP_REVIEW_PACK.json"} and directories=={"GPU"},"exact directory membership")
+    index=parse(raw["lod0.json"]);graft=parse(raw["PICKUP_WHEEL_GRAFT.json"])
     check(index["source"]=="futuristic-electric-pickup/derived-wheel-graft/lod0.glb" and
           index["sourceSHA256"]==receipt["derivedSourceSHA256"] and index["triangles"]==18175 and
           index["geometry"]["path"]=="lod0.meshbin" and index["geometry"]["bytes"]==len(raw["lod0.meshbin"]) and
@@ -99,15 +133,25 @@ def workflow_contract(root=ROOT):
     test=(root/"Tests/Native/UITests/V15PickupPixelUITests.swift").read_text()
     app=(root/"Apps/NYC-iOS/VeilLinkNYCApp.swift").read_text()
     screen=(root/"Apps/NYC-iOS/NativeV8/NYCV15PickupPixelTest.swift").read_text()
-    check("verify-v15-parking-bundle.py" not in wf and "V15ParkingMetal" not in wf,"foreign package validator")
-    check("artifact-ids: 16715088560" in wf and "run-id: 49208782548" in wf and
-          "path: Build/NativeWorld/V15PickupReview" in wf,"artifact routing")
-    check("artifact-ids: 16611722239" in wf and "run-id: 48962103468" in wf and
-          "path: Build/NativeWorld/V15RoadRuntime" in wf and
-          "verify-v15-road-bundle.py Build/NativeWorld/V15RoadRuntime 48962103468" in wf and
+    runner=(root/"Tools/CI/run-v15-pickup-pixels.sh").read_text()
+    producer=(root/".github/workflows/v15-road-asset-binding.yml").read_text()
+    integrated=(root/".github/workflows/v15-protection-readiness.yml").read_text()
+    staging=(root/"Tools/CI/v15-pickup-simulator-inputs.py").read_text()
+    check("verify-v15-parking-bundle.py" not in wf+runner and "V15ParkingMetal" not in wf+runner,
+          "foreign package validator")
+    check("actions/download-artifact" not in wf and "run-id: 49208782548" not in wf and
+          "run-id: 48962103468" not in wf,"expired artifact routing")
+    for kind in ("road","pickup"):
+        for key in ("artifact-id","artifact-digest"):
+            check(f"inputs.{kind}-{key}" in wf and f"{kind}-{key}:" in integrated,
+                  "same-run producer outputs")
+    check("needs: road-producer" in integrated and "outputs.pickup-required == 'true'" in integrated and
+          "build-v15-pickup-review.sh" in producer and "NYC-V15-Pickup-Intact-Review-Rebuilt" in producer and
+          "v15-pickup-simulator-inputs.py stage" in runner and "v15-pickup-simulator-inputs.py finalize" in runner and
+          "road.stage(" in staging and "road.finalize(" in staging and
           "V15RoadRuntimePack.open" in screen and "coexist=20295432 fleet=4" in test,
-          "qualified road renderer coexistence contract")
-    selector=re.findall(r"-only-testing:NYCV10UITests/([^\s]+)",wf)
+          "same-workflow preflight and qualified road renderer coexistence contract")
+    selector=re.findall(r"-only-testing:NYCV10UITests/([^\s]+)",runner)
     check(selector==["V15PickupPixelUITests/testIntactPickupPixels"] and
           "class V15PickupPixelUITests" in test and "func testIntactPickupPixels()" in test,"XCTest selector")
     check("--nyc-v15-pickup-pixel-test" in test and "--nyc-v15-pickup-pixel-test" in screen and
@@ -117,6 +161,22 @@ def workflow_contract(root=ROOT):
     print("V15_PICKUP_WORKFLOW_CONTRACT PASS artifact / preflight / selector / simulator entry")
 
 if __name__=="__main__":
-    check(len(sys.argv)==2,"usage: verify ROOT or --workflow")
-    if sys.argv[1]=="--workflow":workflow_contract()
-    else:verify(Path(sys.argv[1]))
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root",nargs="?",type=Path)
+    parser.add_argument("--workflow",action="store_true")
+    parser.add_argument("--run-id",type=int)
+    parser.add_argument("--producer-commit")
+    parser.add_argument("--road-pack",type=Path)
+    args=parser.parse_args()
+    if args.workflow:
+        check(args.root is None,"workflow check is separate")
+        workflow_contract()
+    else:
+        check(args.root is not None,"pack root required")
+        if any(x is not None for x in (args.run_id,args.producer_commit,args.road_pack)):
+            check(all(x is not None for x in (args.run_id,args.producer_commit,args.road_pack)),
+                  "complete rebuilt producer identity required")
+            identity=provenance.build_receipt(ROOT,args.producer_commit,args.run_id,args.road_pack)
+            verify(args.root,args.run_id,args.producer_commit,identity["recipeSHA256"],identity["roadReceiptSHA256"])
+        else:
+            verify(args.root)

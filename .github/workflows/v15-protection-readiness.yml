@@ -23,6 +23,7 @@ on:
       - 'project.yml'
       - '.github/workflows/v15-protection-readiness.yml'
       - '.github/workflows/v15-road-asset-binding.yml'
+      - '.github/workflows/v15-pickup-*.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -64,3 +65,12 @@ jobs:
             Build/StaticResourceEvidence.json
           if-no-files-found: warn
           retention-days: 30
+  pickup-pixels:
+    needs: road-producer
+    if: needs.road-producer.outputs.pickup-required == 'true'
+    uses: ./.github/workflows/v15-pickup-pixels.yml
+    with:
+      road-artifact-id: ${{ needs.road-producer.outputs.artifact-id }}
+      road-artifact-digest: ${{ needs.road-producer.outputs.artifact-digest }}
+      pickup-artifact-id: ${{ needs.road-producer.outputs.pickup-artifact-id }}
+      pickup-artifact-digest: ${{ needs.road-producer.outputs.pickup-artifact-digest }}

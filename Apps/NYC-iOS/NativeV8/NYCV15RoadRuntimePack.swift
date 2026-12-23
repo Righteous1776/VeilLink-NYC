@@ -106,6 +106,8 @@ enum V15RoadRuntimePack {
         defer{finish()}
         let root=directory.appendingPathComponent(V15PickupTrialPolicy.folder,isDirectory:true)
         let prepared=try V15PickupReviewPack.open(root:root,digest:sha)
+        try V15PickupReviewPack.bindRoad(prepared.receipt,
+            root:directory.appendingPathComponent(folder,isDirectory:true),digest:sha)
         var native=NYCRoadDriveProfile()
         try require(nyc_road_drive_profile(5,&native) != 0 && native.id==5,"pickup native profile")
         let profile=V15RoadAssetBinding.Profile(id:5,asset:"futuristic-electric-pickup",

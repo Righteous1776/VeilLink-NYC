@@ -36,6 +36,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -208,15 +209,51 @@ def select_artifact(payload, artifact_name, run_id):
             }}
 
 
-def fetch_archive(url, token):
+class ArtifactRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """GitHub authenticates the API request; the signed storage URL does not.
+
+    That URL carries its own short-lived query signature. Forwarding the
+    GitHub bearer across origins both leaks credentials and causes Azure
+    artifact storage to reject the request with 401. Keep only HTTPS
+    redirects; never accept URL-embedded credentials.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urlsplit(newurl)
+        require(target.scheme == "https" and bool(target.hostname)
+                and target.username is None and target.password is None,
+                "unsafe artifact redirect")
+        request = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if request is not None:
+            for key, _ in request.header_items():
+                if key.lower() in ("authorization", "cookie", "proxy-authorization"):
+                    request.remove_header(key)
+        return request
+
+
+def artifact_request(url, token):
     require(isinstance(token, str) and token, "GH_TOKEN required for artifact download")
-    request = urllib.request.Request(
-        url, headers={
-            "Authorization": "Bearer " + token,
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "VeilLink-NYC-V15-road-staging",
-        })
-    with urllib.request.urlopen(request, timeout=120) as response:
+    target = urllib.parse.urlsplit(url)
+    require(target.scheme == "https" and target.netloc.casefold() == "api.github.com"
+            and target.username is None and target.password is None
+            and not target.query and not target.fragment
+            and re.fullmatch(r"/repos/righteous1776/veillink-nyc/actions/artifacts/[1-9][0-9]*/zip",
+                             target.path.casefold()) is not None,
+            "artifact API endpoint identity")
+    request = urllib.request.Request(url, headers={
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "VeilLink-NYC-V15-road-staging",
+    })
+    # urllib intentionally excludes unredirected headers from redirects.
+    # The custom handler additionally strips all credential headers.
+    request.add_unredirected_header("Authorization", "Bearer " + token)
+    return request
+
+
+def fetch_archive(url, token):
+    request = artifact_request(url, token)
+    opener = urllib.request.build_opener(ArtifactRedirectHandler())
+    with opener.open(request, timeout=120) as response:
         data = response.read(MAX_ARCHIVE + 1)
     require(0 < len(data) <= MAX_ARCHIVE, "artifact archive extent invalid")
     return data

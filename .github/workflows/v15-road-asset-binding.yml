@@ -4,7 +4,21 @@ name: V15 Road Source Binding
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      pickup-mode:
+        description: auto (changed paths) or force (manual review)
+        type: string
+        default: auto
     outputs:
+      pickup-required:
+        description: Whether this exact run requires independent pickup review
+        value: ${{ jobs.source-binding.outputs.pickup-required }}
+      pickup-artifact-id:
+        description: Full intact rebuilt review pack artifact ID
+        value: ${{ jobs.source-binding.outputs.pickup-artifact-id }}
+      pickup-artifact-digest:
+        description: Full intact rebuilt review pack artifact SHA256
+        value: ${{ jobs.source-binding.outputs.pickup-artifact-digest }}
       artifact-id:
         description: Verified road runtime artifact identifier
         value: ${{ jobs.source-binding.outputs.artifact-id }}
@@ -17,12 +31,23 @@ permissions:
 jobs:
   source-binding:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 35
     outputs:
       artifact-id: ${{ steps.pack.outputs.artifact-id }}
       artifact-digest: ${{ steps.pack.outputs.artifact-digest }}
+      pickup-required: ${{ steps.scope.outputs.required }}
+      pickup-artifact-id: ${{ steps.pickup-pack.outputs.artifact-id }}
+      pickup-artifact-digest: ${{ steps.pickup-pack.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Determine pickup review scope
+        id: scope
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+          PICKUP_MODE: ${{ inputs.pickup-mode || 'auto' }}
+        run: python3 Tools/CI/v15-pickup-scope.py --event "$GITHUB_EVENT_NAME" --before "$PUSH_BEFORE" --mode "$PICKUP_MODE" --github-output "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           ref: 9687180c5d3c71562059e5bb9ef8c6aff6a208ec
@@ -57,5 +82,36 @@ jobs:
             Build/V15MuscleCalibration.json
             Build/V15Transport/GPU/GPU_TEXTURE_MANIFEST.json
             Build/V15Transport/CONVERSION_MANIFEST.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Rebuild and verify intact pickup review from the same converted assets
+        if: steps.scope.outputs.required == 'true'
+        run: bash Tools/CI/build-v15-pickup-review.sh
+      - uses: actions/upload-artifact@v4
+        if: steps.scope.outputs.required == 'true'
+        id: pickup-pack
+        with:
+          name: NYC-V15-Pickup-Intact-Review-Rebuilt
+          path: Build/PickupReviewPack/
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: steps.scope.outputs.required == 'true'
+        with:
+          name: NYC-V15-Pickup-Donor-Graft-Review
+          path: |
+            Build/PickupGraft/
+            Build/PickupGraftExact/
+            Build/PickupReview/
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: steps.scope.outputs.required == 'true'
+        with:
+          name: NYC-V15-Pickup-Native-Metre-Receipt
+          path: |
+            Build/V15RoadProfiles.json
+            Build/PickupNativeMetreReceipt.json
+            Build/PickupRoadCoexistence.json
           if-no-files-found: error
           retention-days: 30

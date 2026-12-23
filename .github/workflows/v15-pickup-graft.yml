@@ -1,57 +1,13 @@
 name: V15 Pickup Donor Wheel Graft
+# Automatic graft review shares the integrated producer's conversion.
+# The manual entry still supplies both grafts, previews and native evidence.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/v15-pickup-graft.yml'
-      - 'Tools/CI/graft-v15-pickup-wheels.py'
-      - 'Tools/CI/render-v15-pickup-review.py'
-      - 'Tests/Native/test-v15-pickup-graft.py'
-      - 'Tests/Native/PickupGraftHarness/**'
 permissions:
   contents: read
   actions: read
 jobs:
   candidate:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-      - run: python3 Tests/Native/test-v15-pickup-graft.py
-      - uses: actions/download-artifact@v4
-        with:
-          name: NYC-V15-Transport-Converted
-          path: Build/V15Transport
-          run-id: 48207647807
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: NYC-V15-Transport-GPU-Extended
-          path: Build/ExtendedGPU
-          run-id: 49115942310
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Derive review candidate without changing either source
-        run: |
-          clang++ -std=c++20 -Wall -Wextra -Werror Tests/Native/RoadFleetProfileDump.cpp -o /tmp/pickup-profile
-          /tmp/pickup-profile > Build/PickupProfiles.json
-          python3 Tools/CI/graft-v15-pickup-wheels.py Build/V15Transport Build/PickupProfiles.json Build/PickupGraft
-          python3 Tools/CI/graft-v15-pickup-wheels.py Build/V15Transport Build/PickupProfiles.json Build/PickupGraftExact --exact
-      - name: Verify independent indexed geometry and steering
-        run: |
-          swiftc -O Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift Tests/Native/PickupGraftHarness/main.swift -o /tmp/pickup-graft
-          /tmp/pickup-graft Build/PickupGraft Build/ExtendedGPU/GPU_TEXTURE_MANIFEST.json
-          /tmp/pickup-graft Build/PickupGraftExact Build/ExtendedGPU/GPU_TEXTURE_MANIFEST.json
-      - name: Render source geometry comparison for visual review
-        run: |
-          python3 Tools/CI/render-v15-pickup-review.py Build/V15Transport Build/PickupGraft Build/PickupGraftExact Build/PickupReview
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: NYC-V15-Pickup-Donor-Graft-Review
-          path: |
-            Build/PickupGraft/
-            Build/PickupGraftExact/
-            Build/PickupReview/
-          if-no-files-found: warn
-          retention-days: 7
+    uses: ./.github/workflows/v15-road-asset-binding.yml
+    with:
+      pickup-mode: force

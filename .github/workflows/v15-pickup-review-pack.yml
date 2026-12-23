@@ -1,69 +1,13 @@
 name: V15 Pickup Full Resolution Review Pack
+# Push review is integrated in v15-protection-readiness. The manual entry
+# remains available without competing with the same push's road producer.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/v15-pickup-review-pack.yml'
-      - 'Tools/CI/stage-v15-pickup-review.py'
-      - 'Tests/Native/PickupReviewPackHarness/**'
-      - 'Apps/NYC-iOS/NativeV8/NYCV15PickupReviewBudget.swift'
-      - 'Apps/NYC-iOS/NativeV8/NYCV15PickupReviewPack.swift'
-      - 'Apps/NYC-iOS/NativeV8/NYCV15RoadAssetBinding.swift'
-      - 'Apps/NYC-iOS/NativeV8/NYCV15RoadResidency.swift'
-      - 'Tools/CI/verify-v15-road-bundle.py'
-      - 'Engine/Native/World/NYCV15RoadFleet.h'
-      - 'Tests/Native/RoadFleetProfileDump.cpp'
 permissions:
   contents: read
   actions: read
 jobs:
   review:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: NYC-V15-Pickup-Donor-Graft-Review
-          path: Build/GraftReview
-          run-id: 49116991649
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: NYC-V15-Transport-GPU-Extended
-          path: Build/ExtendedGPU
-          run-id: 49115942310
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/download-artifact@v4
-        with:
-          artifact-ids: 16611722239
-          run-id: 48962103468
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          merge-multiple: true
-          path: Build/QualifiedRoadPack
-      - name: Verify retained qualified road pack
-        run: python3 Tools/CI/verify-v15-road-bundle.py Build/QualifiedRoadPack 48962103468
-      - name: Stage exact candidate and full original GPU blocks
-        run: python3 Tools/CI/stage-v15-pickup-review.py Build/GraftReview/PickupGraftExact Build/ExtendedGPU Build/PickupReviewPack
-      - name: Verify exact provenance, wheel rig and intact headroom
-        run: |
-          clang++ -std=c++20 -Wall -Wextra -Werror Tests/Native/RoadFleetProfileDump.cpp -o /tmp/pickup-profile
-          /tmp/pickup-profile > Build/PickupProfiles.json
-          swiftc -O Apps/NYC-iOS/NativeV8/NYCV14IndexedVehicle.swift Apps/NYC-iOS/NativeV8/NYCV14GPUTexture.swift Apps/NYC-iOS/NativeV8/NYCV14VehicleDrawPlan.swift Apps/NYC-iOS/NativeV8/NYCV15PickupReviewBudget.swift Apps/NYC-iOS/NativeV8/NYCV15PickupReviewPack.swift Apps/NYC-iOS/NativeV8/NYCV15RoadAssetBinding.swift Apps/NYC-iOS/NativeV8/NYCV15RoadResidency.swift Tests/Native/PickupReviewPackHarness/main.swift -o /tmp/pickup-review-pack
-          /tmp/pickup-review-pack Build/PickupReviewPack Build/PickupProfiles.json Build/QualifiedRoadPack
-      - uses: actions/upload-artifact@v4
-        with:
-          name: NYC-V15-Pickup-Intact-Review-Pack
-          path: Build/PickupReviewPack/
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@v4
-        with:
-          name: NYC-V15-Pickup-Native-Metre-Receipt
-          path: |
-            Build/PickupProfiles.json
-            Build/PickupNativeMetreReceipt.json
-            Build/PickupRoadCoexistence.json
-          if-no-files-found: error
-          retention-days: 14
+    uses: ./.github/workflows/v15-road-asset-binding.yml
+    with:
+      pickup-mode: force

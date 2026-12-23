@@ -4,7 +4,9 @@
 Neither the derived candidate nor a successful budget calculation grants
 road family 5 runtime admission. No source texture is resampled or rewritten.
 """
+import argparse
 import hashlib
+import importlib.util
 import json
 import sys
 import tempfile
@@ -43,7 +45,7 @@ def emit(root,name,data):
     path.write_bytes(data)
     return {"path":name,"bytes":len(data),"sha256":sha(data)}
 
-def stage(graft,gpu,output):
+def stage(graft,gpu,output, rebuilt=None, run=None):
     require(not output.exists(),"fresh output")
     report_raw=read(graft/"PICKUP_WHEEL_GRAFT.json",1024*1024)
     report=json.loads(report_raw)
@@ -87,6 +89,10 @@ def stage(graft,gpu,output):
                  "bodySourceSHA256":BODY,"donorSourceSHA256":DONOR,"derivedSourceSHA256":index["sourceSHA256"],
                  "triangles":index["triangles"],"runtimeAdmitted":False,"fullTextureMips":True,
                  "files":files,"payloadBytes":total}
+        require(total==18018897 and len(files)==10 and len(entries)==6,
+                "exact intact review payload; changes require explicit review")
+        if rebuilt is not None:
+            receipt.update(rebuilt, schema=2, graftRun=run, gpuRun=run)
         emit(dest,"PICKUP_REVIEW_PACK.json",encoded(receipt))
         dest.rename(output)
     print("V15_PICKUP_REVIEW_PACK",json.dumps({"files":len(files),"payloadBytes":total,
@@ -94,5 +100,22 @@ def stage(graft,gpu,output):
           "runtimeAdmitted":False},sort_keys=True),flush=True)
 
 if __name__=="__main__":
-    require(len(sys.argv)==4,"usage: stage GRAFT GPU OUTPUT")
-    stage(*(Path(s) for s in sys.argv[1:]))
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("graft",type=Path)
+    parser.add_argument("gpu",type=Path)
+    parser.add_argument("output",type=Path)
+    parser.add_argument("--producer-commit")
+    parser.add_argument("--run-id",type=int)
+    parser.add_argument("--road-pack",type=Path)
+    args=parser.parse_args()
+    rebuilt=None
+    if any(x is not None for x in (args.producer_commit,args.run_id,args.road_pack)):
+        require(all(x is not None for x in (args.producer_commit,args.run_id,args.road_pack)),
+                "complete rebuilt producer identity required")
+        spec=importlib.util.spec_from_file_location("pickup_provenance",
+             Path(__file__).with_name("v15-pickup-rebuild-provenance.py"))
+        provenance=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(provenance)
+        rebuilt=provenance.build_receipt(Path(__file__).resolve().parents[2],
+            args.producer_commit,args.run_id,args.road_pack)
+    stage(args.graft,args.gpu,args.output,rebuilt,args.run_id)

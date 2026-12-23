@@ -1,56 +1,47 @@
 name: V15 intact pickup Metal pixels (no IPA)
+# Push triggers are routed by integrated readiness's dependency scope.
+# Manual runs generate both packs once; reusable calls consume the caller's
+# exact same-run output without a second transport conversion.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'Apps/NYC-iOS/NativeV8/NYCV15PickupPixelTest.swift'
-      - 'Apps/NYC-iOS/NativeV8/NYCV15PickupReviewPack.swift'
-      - 'Apps/NYC-iOS/NativeV8/NYCV15PickupReviewBudget.swift'
-      - 'Apps/NYC-iOS/NativeV8/NYCV15RoadRuntimePack.swift'
-      - 'Apps/NYC-iOS/NativeV8/NYCV15RoadResidency.swift'
-      - 'Tests/Native/UITests/V15PickupPixelUITests.swift'
-      - '.github/workflows/v15-pickup-pixels.yml'
-      - 'Tools/CI/verify-v15-pickup-review.py'
-      - 'Tests/Native/test-v15-pickup-review.py'
-      - 'Apps/NYC-iOS/VeilLinkNYCApp.swift'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      road-artifact-id:
+        type: string
+        required: true
+      road-artifact-digest:
+        type: string
+        required: true
+      pickup-artifact-id:
+        type: string
+        required: true
+      pickup-artifact-digest:
+        type: string
+        required: true
 permissions:
   contents: read
   actions: read
 jobs:
+  producer:
+    if: inputs.road-artifact-id == ''
+    uses: ./.github/workflows/v15-road-asset-binding.yml
+    with:
+      pickup-mode: force
   simulator:
+    needs: producer
+    if: ${{ !cancelled() && (needs.producer.result == 'success' || (needs.producer.result == 'skipped' && inputs.road-artifact-id != '' && inputs.pickup-artifact-id != '')) }}
     runs-on: macos-26
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          artifact-ids: 16715088560
-          run-id: 49208782548
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          merge-multiple: true
-          path: Build/NativeWorld/V15PickupReview
-      - uses: actions/download-artifact@v4
-        with:
-          artifact-ids: 16611722239
-          run-id: 48962103468
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          merge-multiple: true
-          path: Build/NativeWorld/V15RoadRuntime
-      - name: Verify exact pickup review bundle before Xcode
-        run: |
-          python3 Tools/CI/verify-v15-road-bundle.py Build/NativeWorld/V15RoadRuntime 48962103468
-          python3 Tools/CI/verify-v15-pickup-review.py Build/NativeWorld/V15PickupReview
-          python3 Tests/Native/test-v15-pickup-review.py
-          python3 Tools/CI/verify-v15-pickup-review.py --workflow
-      - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
-      - run: python3 Tools/WorldCompiler/prepare-app-icon.py
-      - run: xcodegen generate --spec project.yml
       - name: Actual full-resolution pickup wheel and material GPU readbacks
-        run: |
-          set -euo pipefail
-          UDID=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")))')
-          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -derivedDataPath Build/PickupPixelDerived -resultBundlePath Build/PickupPixel.xcresult NYC_BUILD_COMMIT="$GITHUB_SHA" -only-testing:NYCV10UITests/V15PickupPixelUITests/testIntactPickupPixels test
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROAD_ARTIFACT_ID: ${{ inputs.road-artifact-id || needs.producer.outputs.artifact-id }}
+          ROAD_ARTIFACT_DIGEST: ${{ inputs.road-artifact-digest || needs.producer.outputs.artifact-digest }}
+          PICKUP_ARTIFACT_ID: ${{ inputs.pickup-artifact-id || needs.producer.outputs.pickup-artifact-id }}
+          PICKUP_ARTIFACT_DIGEST: ${{ inputs.pickup-artifact-digest || needs.producer.outputs.pickup-artifact-digest }}
+        run: bash Tools/CI/run-v15-pickup-pixels.sh
       - name: Export test evidence
         if: always()
         run: |
@@ -66,4 +57,4 @@ jobs:
           name: v15-pickup-pixel-evidence
           path: Build/PickupPixelEvidence/
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 30

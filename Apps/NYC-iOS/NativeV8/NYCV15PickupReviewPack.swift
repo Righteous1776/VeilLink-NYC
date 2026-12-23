@@ -17,6 +17,7 @@ enum V15PickupReviewPack{
         struct File:Decodable{let path,sha256:String;let bytes:Int}
         let schema,graftRun,gpuRun,triangles,payloadBytes:Int
         let recipe,bodySourceSHA256,donorSourceSHA256,derivedSourceSHA256:String
+        let producerCommit,recipeSHA256,sourceLockSHA256,sourceCommit,roadReceiptSHA256:String?
         let runtimeAdmitted,fullTextureMips:Bool
         let files:[File]
     }
@@ -51,11 +52,36 @@ enum V15PickupReviewPack{
         let meta=try url.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
         try require(meta.isDirectory==true && meta.isSymbolicLink != true,"directory identity")
     }
+    /// Schema-2 candidates may enter the explicit simulator trial only
+    /// beside their exact qualified road receipt. Older review candidates
+    /// retain their historical schema and existing fleet validation.
+    static func bindRoad(_ receipt:Receipt,root:URL,digest:(Data)->String)throws{
+        guard receipt.schema==2 else{return}
+        let raw=try regular(root.appendingPathComponent("ROAD_RUNTIME.json"),cap:128*1024)
+        try require(digest(raw)==receipt.roadReceiptSHA256,"pickup road receipt digest")
+        let identity=try V15RoadPackInventory.inspect(root:root,digest:digest)
+        try require(identity.schema==2 && identity.bindingRun==receipt.graftRun &&
+                    identity.producerCommit==receipt.producerCommit,"pickup road producer identity")
+    }
     static func open(root:URL,digest:(Data)->String)throws->Prepared{
         try directory(root)
         let receipt=try JSONDecoder().decode(Receipt.self,from:regular(root.appendingPathComponent(receiptName),cap:128*1024))
-        try require(receipt.schema==1 && receipt.graftRun==49116991649 && receipt.gpuRun==49115942310 &&
-                    receipt.recipe==recipe && receipt.triangles==triangles && !receipt.runtimeAdmitted &&
+        if receipt.schema==2{
+            let commit=receipt.producerCommit ?? ""
+            try require(receipt.graftRun==receipt.gpuRun && receipt.graftRun>0 &&
+                        receipt.graftRun<9007199254740992 &&
+                        ![48207647807,48309739251,48962103468,49116991649,49115942310,49208782548].contains(receipt.graftRun) &&
+                        commit.utf8.count==40 &&
+                        commit.utf8.allSatisfy{(48...57).contains($0)||(97...102).contains($0)} &&
+                        hex(receipt.recipeSHA256 ?? "") && hex(receipt.roadReceiptSHA256 ?? "") &&
+                        receipt.sourceCommit=="9687180c5d3c71562059e5bb9ef8c6aff6a208ec" &&
+                        receipt.sourceLockSHA256=="13e9197930591d0ad6c9d60b09209c10015c346e5536b1956904b577bf9548d5",
+                        "rebuilt pickup provenance")
+        }else{
+            try require(receipt.schema==1 && receipt.graftRun==49116991649 &&
+                        receipt.gpuRun==49115942310,"historical candidate receipt")
+        }
+        try require(receipt.recipe==recipe && receipt.triangles==triangles && !receipt.runtimeAdmitted &&
                     receipt.fullTextureMips && receipt.payloadBytes==payloadBytes,"candidate receipt")
         try require(receipt.bodySourceSHA256==bodyPin && receipt.donorSourceSHA256==donorPin &&
                     hex(receipt.derivedSourceSHA256) && receipt.derivedSourceSHA256 != bodyPin &&
