@@ -177,6 +177,9 @@ check(twin.effectiveInput == .zero && twin.effectiveLift==0 && twin.effectiveFli
 twin.request(.walk)
 twin.flightStick(.orientation,x:1,y:-1,held:true)
 check(twin.effectiveFlightYaw==0 && twin.effectiveLift==0,"pending transition rejects stale touch")
+twin.flightYaw(right:true,held:true)
+check(twin.effectiveFlightYaw==0 && twin.effectiveInput == .zero,"pending transition rejects legacy yaw and translation")
+check(twin.driveCommand.gas==0 && twin.driveCommand.brake==0 && !twin.driveCommand.reverse,"pending transition publishes neutral drive command")
 for width in [390.0,568,667,844,1024]{
     let layout=V10HUDLayout(width:width,height:300)
     check(layout.minimumFlightBottomWidth<=layout.minimumBottomWidth,"twin flight layout fits existing control budget")

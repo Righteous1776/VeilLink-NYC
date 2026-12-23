@@ -684,17 +684,17 @@ struct V10MobilityState {
     mutating func releaseController(){pad = .init();padArmed=false}
     mutating func release() { input = .zero; accelerator = false; brake = false; yawLeft=false;yawRight=false;flightTouch.reset();releaseController() }
     mutating func flightStick(_ stick:V15FlightTouchAxes.Stick,x:Double,y:Double,held:Bool){
-        guard active == .helicopter,pending==nil else{return}
+        guard legacyControlsAllowed,active == .helicopter,pending==nil else{return}
         if held{releaseController();input = .zero;accelerator=false;brake=false;yawLeft=false;yawRight=false}
         flightTouch.update(stick,x:x,y:y,held:held)
     }
     mutating func flightYaw(right:Bool,held:Bool){
-        guard active == .helicopter,pending==nil else{return}
+        guard legacyControlsAllowed,active == .helicopter,pending==nil else{return}
         if held{releaseController()}
         if right{yawRight=held}else{yawLeft=held}
     }
     var effectiveFlightYaw:Double {
-        guard active == .helicopter else{return 0}
+        guard legacyControlsAllowed,pending==nil,active == .helicopter else{return 0}
         if flightTouch.owns{return flightTouch.orientation.x}
         return touchOwns ? (yawLeft == yawRight ? 0:yawRight ? 1:-1):pad.look
     }
@@ -716,19 +716,19 @@ struct V10MobilityState {
     mutating func pitchDelta(_ value:Float){guard legacyControlsAllowed,value.isFinite,pending==nil else{return};viewPitch=V14CameraPitch.limit(viewPitch+value)}
     mutating func resetViewPitch(){viewPitch=0}
     var effectiveInput:SIMD2<Double>{
-        guard legacyControlsAllowed else{return .zero}
+        guard legacyControlsAllowed,pending==nil else{return .zero}
         if active == .helicopter && flightTouch.owns{return flightTouch.translation}
         if touchOwns{return input}
         if active.groundVehicle{return .init(pad.x,pad.brake>0 ? pad.brake : -pad.gas)}
         return .init(pad.x,pad.z)
     }
     var effectiveLift:Double{
-        guard legacyControlsAllowed else{return 0}
+        guard legacyControlsAllowed,pending==nil else{return 0}
         if active == .helicopter && flightTouch.owns{return -flightTouch.orientation.y}
         return touchOwns ? lift:pad.gas-pad.brake
     }
     var driveCommand:V13DriveCommand {
-        if !legacyControlsAllowed{return .init(steer:0,gas:0,brake:0,reverse:false)}
+        if !legacyControlsAllowed || pending != nil{return .init(steer:0,gas:0,brake:0,reverse:false)}
         return .init(steer:touchOwns ? input.x:pad.x,
               gas:touchOwns ? (accelerator && !brake ? 1:0):(pad.brake>0 ? 0:pad.gas),
               brake:touchOwns ? (brake ? 1:0):pad.brake,reverse:reverseSelected)

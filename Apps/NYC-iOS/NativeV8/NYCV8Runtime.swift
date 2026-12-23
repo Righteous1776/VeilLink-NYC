@@ -1798,6 +1798,18 @@ struct V14OptionalResidencyPolicy {
         active && pressure==0 && !inFlight && now.isFinite && now>=resumeAfter
     }
 }
+/// Keep the visible admitted renderer during a normal same-family LOD load.
+/// Never carry an exterior across a mode, a cockpit boundary or pressure trim.
+enum V14DynamicVehicleContinuity {
+    static func retain(displayed:String?,requested:String?,modeChanged:Bool,pressure:UInt32,firstPerson:Bool)->Bool{
+        guard !modeChanged,pressure==0,!firstPerson,let displayed,let requested else{return false}
+        let a=displayed.split(separator:":",omittingEmptySubsequences:false)
+        let b=requested.split(separator:":",omittingEmptySubsequences:false)
+        guard a.count==2,b.count==2,!a[0].isEmpty,a[0]==b[0],
+              ["1","2"].contains(String(a[1])),["1","2"].contains(String(b[1])) else{return false}
+        return true
+    }
+}
 final class V14DynamicAssetSlot<Asset> {
     private let lock=NSLock()
     private var desired:String?,running=false,closed=false,failed=false

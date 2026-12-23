@@ -411,6 +411,7 @@ final class V12SimulationHost {
         control.unlock()
         if let batch {
             physicsError=physics.reconcile(world:world,massing:batch.massing,ground:batch.ground)
+            recordExcludedElevatedContact()
             if retailAssetAvailable,physicsError==nil{
                 let sources=batch.massing.map{V15RetailPortalSource(cell:.init(x:$0.id.x,z:$0.id.z),revision:$0.revision,vertices:$0.vertices)}
                 if retailPortals.reconcile(sources,installed:retailInstalled()){
@@ -468,7 +469,15 @@ final class V12SimulationHost {
         precondition(!candidate)
         guard let world else{return ("World unavailable",[])}
         physicsError=physics.reconcile(world:world,massing:massing,ground:ground)
+        recordExcludedElevatedContact()
         return (physicsError,physics.installed)
+    }
+    // Report only changed collision revisions, with a bounded cell sample.
+    // The absence of a deck semantic is never an authorization to drive on it.
+    private func recordExcludedElevatedContact(){
+        guard physics.elevationExcludedTriangles>0 else{return}
+        let cells=physics.elevationExcludedCells.map{"\($0.x),\($0.z)"}.joined(separator:";")
+        model.journal.record("v15ElevatedContactExcluded","triangles=\(physics.elevationExcludedTriangles) sampleCells=\(cells)")
     }
     func legacyCamera(_ f:V12SimulationFrame,dt:Double)->V12CameraSnapshot{
         precondition(!candidate)

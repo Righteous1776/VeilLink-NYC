@@ -22,6 +22,7 @@ final class V14VehicleCandidateRenderer {
     private let candidate:V14IndexedVehicle.Candidate
     private let plan:V14VehicleDrawPlan.Plan
     private let rootFit:V14VehicleDrawPlan.Matrix
+    var hasTransparentDraws:Bool{!plan.transparent.isEmpty}
     var residentBytes:Int{plan.residentBytes+12}
     var cpuBytes:Int{candidate.geometry.count+candidate.indexData.count}
     var trackedResources:[V12ResourceAuthority.TrackedGPUResource]{

@@ -750,6 +750,15 @@ precondition((try? bootPersonReply?.get())==3 && startupLedger.snapshot().alloca
 print("V14 first-frame liveness: 253 MiB buffered bootstrap releases before GPU admission PASS")
 
 let readyVehicleLedger=V12ResourceAuthority()
+// A normal LOD exchange may retain exactly the last admitted family.
+precondition(V14DynamicVehicleContinuity.retain(displayed:"sedan:1",requested:"sedan:2",modeChanged:false,pressure:0,firstPerson:false),"retain during outbound LOD load")
+precondition(V14DynamicVehicleContinuity.retain(displayed:"sedan:2",requested:"sedan:1",modeChanged:false,pressure:0,firstPerson:false),"retain during inbound LOD load")
+precondition(!V14DynamicVehicleContinuity.retain(displayed:"sedan:1",requested:"bicycle:2",modeChanged:true,pressure:0,firstPerson:false),"never cross family")
+precondition(!V14DynamicVehicleContinuity.retain(displayed:"sedan:1",requested:"sedan:2",modeChanged:true,pressure:0,firstPerson:false),"mode epoch fence")
+precondition(!V14DynamicVehicleContinuity.retain(displayed:"sedan:1",requested:"sedan:2",modeChanged:false,pressure:1,firstPerson:false),"trim old renderer")
+precondition(!V14DynamicVehicleContinuity.retain(displayed:"sedan:1",requested:"sedan:2",modeChanged:false,pressure:0,firstPerson:true),"no exterior retention in cockpit")
+precondition(!V14DynamicVehicleContinuity.retain(displayed:"sedan:1",requested:nil,modeChanged:false,pressure:0,firstPerson:false),"disabled policy removes renderer")
+precondition(!V14DynamicVehicleContinuity.retain(displayed:"sedan:9",requested:"sedan:2",modeChanged:false,pressure:0,firstPerson:false),"unqualified LOD cannot be retained")
 let readyVehicleSlot=V14DynamicAssetSlot<Int>()
 readyVehicleSlot.select("sedan")
 precondition(readyVehicleSlot.poll(key:"sedan",now:1,mayStart:true,admit:{readyVehicleLedger.reserveAllocation(bytes:200*startupMiB,headroom:0)},load:{.success(4)})==nil)

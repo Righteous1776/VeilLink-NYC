@@ -2198,7 +2198,7 @@ private struct NYCV8SessionScreen: View {
         }
         // Touch settings own their UIKit/SwiftUI controls. The gameplay
         // zero-distance drag must not participate in their button/slider taps.
-        .simultaneousGesture(DragGesture(minimumDistance:0).updating($touchInputActive){_,state,_ in state=true}.onChanged{_ in preferTouch()},including:(settingsOpen && !controllerModeActive) || cityPlayOpen || retailOpen ? .none:.all)
+        .simultaneousGesture(DragGesture(minimumDistance:0).updating($touchInputActive){_,state,_ in state=true}.onChanged{_ in preferTouch()},including:settingsOpen || cityPlayOpen || retailOpen ? .none:.all)
         // openMap/closeMap already synchronously cancel controls. A deferred
         // second cancellation could invalidate a new request after dismissal.
         .onChange(of:settingsOpen){_ in resetInput(cancel:true)}
@@ -2373,6 +2373,15 @@ private struct NYCV8SessionScreen: View {
                         Button{settingsOpen=false}label:{padHint("B",language == .simplifiedChinese ? "返回":"Back")}
                             .buttonStyle(.plain).accessibilityLabel(tr("Close settings")).accessibilityIdentifier("nyc.settings.close")
                     }
+                    HStack(spacing:8){
+                        settingsLanguageButtons
+                        Spacer(minLength:0)
+                        Button{preferTouch()}label:{
+                            Text(language == .simplifiedChinese ? "触屏设置":"Touch settings")
+                                .font(.caption.weight(.semibold)).padding(.horizontal,8).frame(minHeight:44)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityIdentifier("nyc.settings.touchMode")
+                    }
                     Rectangle().fill(.white.opacity(0.13)).frame(height:1)
                     HStack(alignment:.top,spacing:12){
                         ScrollViewReader{categoryReader in
@@ -2456,6 +2465,26 @@ private struct NYCV8SessionScreen: View {
             }
         }.foregroundColor(.white).accessibilityElement(children:.contain).accessibilityIdentifier("nyc.controller.settings")
     }
+    // Touch and controller settings use the same persistent language action.
+    // Selecting a language must not replace the panel by changing input mode.
+    private var settingsLanguageButtons:some View{
+        HStack(spacing:2){
+            ForEach(V14Language.allCases,id:\.rawValue){item in
+                Button{languageRaw=item.rawValue}label:{
+                    Text(item.label).font(.system(size:12,weight:.semibold))
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(maxWidth:.infinity,minHeight:44)
+                        .background(language == item ? Color.white.opacity(0.22):Color.clear,in:RoundedRectangle(cornerRadius:6))
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                .accessibilityLabel(item.label)
+                .accessibilityIdentifier("nyc.settings.language."+item.rawValue)
+                .accessibilityAddTraits(language == item ? .isSelected:[])
+            }
+        }.padding(3).frame(width:158)
+         .background(Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:9))
+         .accessibilityElement(children:.contain).accessibilityIdentifier("nyc.settings.language")
+    }
     private var settingsPanel:some View {
         ZStack {
             Color.black.opacity(0.72).ignoresSafeArea()
@@ -2467,26 +2496,7 @@ private struct NYCV8SessionScreen: View {
                         Text(V12RuntimeComposition.candidateEnabled ? "V14 CANDIDATE":"LEGACY").font(.caption2).foregroundColor(.secondary)
                     }
                     Spacer(minLength:4)
-                    // Language is a fixed header control: it must remain reachable
-                    // in a short landscape viewport, even at the end of the list.
-                    HStack(spacing:2){
-                        ForEach(V14Language.allCases,id:\.rawValue){item in
-                            Button{
-                                preferTouch()
-                                languageRaw=item.rawValue
-                            }label:{
-                                Text(item.label).font(.system(size:12,weight:.semibold))
-                                    .lineLimit(1).frame(maxWidth:.infinity,minHeight:36)
-                                    .background(language == item ? Color.white.opacity(0.22):Color.clear,in:RoundedRectangle(cornerRadius:6))
-                                    .contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                            .accessibilityLabel(item.label)
-                            .accessibilityIdentifier("nyc.settings.language."+item.rawValue)
-                            .accessibilityAddTraits(language == item ? .isSelected:[])
-                        }
-                    }.padding(3).frame(width:158)
-                     .background(Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:9))
-                     .accessibilityElement(children:.contain).accessibilityIdentifier("nyc.settings.language")
+                    settingsLanguageButtons
                     Button{settingsOpen=false}label:{Image(systemName:"xmark").frame(width:44,height:44)}
                         .accessibilityLabel(tr("Close settings")).accessibilityIdentifier("nyc.settings.close")
                 }
@@ -3570,6 +3580,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private var dynamicVehicleLibrary:MTLLibrary?
     private let dynamicVehicleSlot=V14DynamicAssetSlot<V14VehicleCandidateRenderer>()
     private var dynamicVehicleKey:String?
+    private var dynamicDisplayedKey:String?
     private var dynamicLOD=1
     private var dynamicLODMode:V10MobilityMode?
     private var dynamicLODChangedAt:Double = -100
@@ -3579,15 +3590,21 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private func dropDynamicVehicle(){
         let resources=(sedanPilot?.trackedResources ?? [])+(mobilityPilot?.renderer.trackedResources ?? [])
         retiredVehicleKeys.formUnion(resources.map{$0.key})
-        sedanPilot=nil;mobilityPilot=nil
+        sedanPilot=nil;mobilityPilot=nil;dynamicDisplayedKey=nil
     }
     private func acceptDynamicVehicleReply(_ result:Result<V14VehicleCandidateRenderer,Error>,key:String,mode:V10MobilityMode){
         let asset:V14MobilityPilot.Asset? = mode == .bicycle ? .bicycle:mode == .motorcycle ? .motorcycle:mode == .helicopter ? .helicopter:nil
         switch result{
         case .success(let renderer):
+            // The worker's verified result replaces the old renderer atomically;
+            // its predecessor remains tracked until submitted GPU leases drain.
+            dropDynamicVehicle()
             if let asset{mobilityPilot=(asset,renderer)}else{sedanPilot=renderer}
+            dynamicDisplayedKey=key
             model.journal.record("v14DynamicVehicle","loaded "+key)
-        case .failure(let error):model.journal.record("v14DynamicVehicle","fallback "+key+": "+String(describing:error))
+        case .failure(let error):
+            let outcome=dynamicDisplayedKey.map{"retained "+$0+" while requesting "} ?? "fallback "
+            model.journal.record("v14DynamicVehicle",outcome+key+": "+String(describing:error))
         }
     }
     private func serviceDynamicVehicleReply(){
@@ -3611,10 +3628,16 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             vehicleCooldown=now+3;dynamicVehicleSlot.select(nil);dropDynamicVehicle();dynamicVehicleKey=nil;return
         }
         guard now>=vehicleCooldown else{return}
+        let retain=V14DynamicVehicleContinuity.retain(displayed:dynamicDisplayedKey,requested:key,modeChanged:modeChanged,pressure:pressure,firstPerson:firstPerson)
         if dynamicVehicleKey != key{
-            dropDynamicVehicle();dynamicVehicleSlot.select(key);dynamicVehicleKey=key
+            if !retain{dropDynamicVehicle()}
+            dynamicVehicleSlot.select(key);dynamicVehicleKey=key
+        }else if dynamicDisplayedKey != key && !retain{
+            dropDynamicVehicle()
         }
-        guard let key,sedanPilot==nil,mobilityPilot==nil else{return}
+        // A return to the already displayed LOD cancels the obsolete worker
+        // through select above without reloading the same admitted renderer.
+        guard let key,dynamicDisplayedKey != key else{return}
         let drained = !ledger.hasTrackedInFlight(retiredVehicleKeys)
         if drained{retiredVehicleKeys.removeAll()}
         let asset:V14MobilityPilot.Asset? = active == .bicycle ? .bicycle:active == .motorcycle ? .motorcycle:active == .helicopter ? .helicopter:nil
@@ -5338,14 +5361,19 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             }
         }
         do{
-            let glass=trafficBatches.flatMap{batch in batch.1.map{(batch.0,$0.pose)}}.sorted{a,b in
-                simd_length_squared(SIMD3<Float>(a.1.x,a.1.y,a.1.z)-trafficEye)>simd_length_squared(SIMD3<Float>(b.1.x,b.1.y,b.1.z)-trafficEye)
-            }
+            // Compute observer distances once; preserve the same back-to-front
+            // ordering and do not enqueue a glass pass for an opaque-only asset.
+            let glass=trafficBatches.filter{$0.0.hasTransparentDraws}.flatMap{batch in
+                batch.1.map{instance in
+                    let p=instance.pose
+                    return (batch.0,p,simd_length_squared(SIMD3<Float>(p.x,p.y,p.z)-trafficEye))
+                }
+            }.sorted{$0.2>$1.2}
             if !glass.isEmpty{
                 encoder.setFragmentTexture(shadow,index:0)
                 encoder.setFragmentBytes(&environment,length:MemoryLayout<V9Environment>.stride,index:6)
             }
-            for (renderer,p) in glass{
+            for (renderer,p,_) in glass{
                 let c=cos(p.w),s=sin(p.w)
                 let pose=simd_float4x4(columns:(SIMD4(c,0,-s,0),SIMD4(0,1,0,0),SIMD4(s,0,c,0),SIMD4(p.x,p.y,p.z,1)))
                 trafficTriangles+=try renderer.draw(encoder:encoder,pose:pose,params:params,mode:cameraMode,camera:trafficEye,overrides:[:],transparent:true)

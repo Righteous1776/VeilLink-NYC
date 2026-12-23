@@ -49,6 +49,8 @@ final class NYCV10UITests:XCTestCase {
             XCTAssertTrue(element.exists && scroll.frame.intersects(element.frame) && element.isHittable,app.debugDescription)
         }
         XCTAssertTrue(chinese.waitForExistence(timeout:8) && chinese.isHittable,app.debugDescription)
+        XCTAssertGreaterThanOrEqual(chinese.frame.height,44)
+        XCTAssertGreaterThanOrEqual(english.frame.height,44)
         chinese.tap()
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"label CONTAINS %@","设置"),object:title)],timeout:8),.completed,app.debugDescription)
         // Verify real persistent language/audio controls, not a mock screen.
@@ -70,6 +72,12 @@ final class NYCV10UITests:XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout:8))
         settings.tap()
         XCTAssertTrue(title.waitForExistence(timeout:8),app.debugDescription)
+        XCTAssertEqual(title.label,"NYC SETTINGS")
+        XCTAssertTrue(chinese.isHittable && english.isHittable,app.debugDescription)
+        chinese.tap()
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"label CONTAINS %@","设置"),object:title)],timeout:8),.completed)
+        english.tap()
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"label == %@","NYC SETTINGS"),object:title)],timeout:8),.completed)
         close.tap()
     }
 

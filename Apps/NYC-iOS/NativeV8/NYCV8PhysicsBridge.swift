@@ -7,6 +7,9 @@ import simd
 final class V8PhysicsBridge {
     private(set) var installed = Set<V8CellID>()
     private(set) var versions=[V8CellID:V15CellRevision]()
+    // Bounded per-demand evidence; this is NOT classification of a bridge.
+    private(set) var elevationExcludedTriangles=0
+    private(set) var elevationExcludedCells=[V8CellID]()
     // Surveyed residency is separate from legacy massing/contact readiness.
     // Until render/contact integration is qualified, no normal demand calls
     // this transaction and surveyed cells cannot impersonate legacy proof.
@@ -239,6 +242,7 @@ final class V8PhysicsBridge {
         }
     }
     func reconcile(world:OpaquePointer,massing:[V8LineChunk],ground:[V8LineChunk]) -> String? {
+        elevationExcludedTriangles=0;elevationExcludedCells.removeAll(keepingCapacity:true)
         // Reject a city with missing required collision data.
         if let landmarkError{
             for id in installed{nyc_world_remove_physics_cell(world,id.x,id.z)}
@@ -276,16 +280,24 @@ final class V8PhysicsBridge {
                 if b.blocksGround{boxes.append(NYCObstacle(x:x,z:z,halfX:hx,halfZ:hz,yaw:0))}
             }
             var tris=[NYCGroundTriangle]()
+            var elevationExcluded=0
             let ox=Float(id.x)*64,oz=Float(id.z)*64
             for i in stride(from:0,to:surface.vertices.count,by:3) {
                 let a=surface.vertices[i],b=surface.vertices[i+1],c=surface.vertices[i+2]
                 // Ground-level approximation; do not classify elevated
                 // landmarks or bridge decks as driveable surfaces.
-                guard [a.y,b.y,c.y].allSatisfy({$0 >= -0.1 && $0 <= 0.5}) else { continue }
+                guard [a.y,b.y,c.y].allSatisfy({$0 >= -0.1 && $0 <= 0.5}) else {
+                    if a.y>0.5 || b.y>0.5 || c.y>0.5{elevationExcluded+=1}
+                    continue
+                }
                 let u=SIMD3(b.x-a.x,b.y-a.y,b.z-a.z),w=SIMD3(c.x-a.x,c.y-a.y,c.z-a.z)
                 let n=simd_cross(u,w)
                 guard abs(n.y)>0.0001,abs(n.y)>=simd_length(n)*0.85 else { continue }
                 tris.append(NYCGroundTriangle(ax:a.x+ox,ay:a.y,az:a.z+oz,bx:b.x+ox,by:b.y,bz:b.z+oz,cx:c.x+ox,cy:c.y,cz:c.z+oz))
+            }
+            if elevationExcluded>0{
+                elevationExcludedTriangles+=elevationExcluded
+                if elevationExcludedCells.count<8{elevationExcludedCells.append(id)}
             }
             let ok=Self.installComplete(world:world,id:id,boxes:boxes,triangles:tris,air:air,surveyed:false)
             if ok { installed.insert(id);versions[id]=version } else {
