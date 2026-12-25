@@ -130,6 +130,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -141,10 +143,50 @@ jobs:
           node --check Tools/WorldCompiler/capture-street.mjs
           node --check Tools/WorldCompiler/capture-static.mjs
           node --check Tools/WorldCompiler/capture-terrain.mjs
-          node --test Tests/Native/landmark-collision.test.mjs Tests/Native/street-source.test.mjs
+          node --test Tests/Native/landmark-collision.test.mjs Tests/Native/street-source.test.mjs Tests/Native/bridge-approach-repair.test.mjs
           python3 Tests/Native/check-v14-vehicle-spans.py
           python3 Tools/WorldCompiler/test_v15_elevation_pack.py
           python3 Tools/CI/audit-v15-release-inputs.py --self-test
+      # Isolated two-bridge candidate: real source/visual parity + native
+      # cross-cell queries. No NativeWorld/app/IPA generation or deployment.
+      - name: Check bridge candidate dependency scope
+        id: bridge-scope
+        env:
+          BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          # Unknown/multi-commit ancestry deliberately falls back to replay.
+          if [[ -z "$BEFORE" ]] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$BEFORE" "$HEAD_SHA" | grep -E '^(Engine/Scene/|Engine/Native/(World/|Interop/)|Tools/WorldCompiler/|Tests/Native/(BridgeContactTests[.]cpp|bridge-.*[.]test[.]mjs)|package(-lock)?[.]json$|[.]github/workflows/native-development[.]yml$)' >/dev/null; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+        shell: bash
+      - if: steps.bridge-scope.outputs.changed == 'true'
+        run: npm ci --no-audit --no-fund
+      - if: steps.bridge-scope.outputs.changed == 'true'
+        run: |
+          node Tools/WorldCompiler/capture-scenery.mjs
+          node --max-old-space-size=4096 Tools/WorldCompiler/compile-bridge-baseline.mjs
+          node Tools/WorldCompiler/capture-bridge-repair.mjs
+          node --max-old-space-size=4096 Tools/WorldCompiler/compile-bridge-repair.mjs
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Tests/Native/BridgeContactTests.cpp -o /tmp/nyc-bridge-real
+          /tmp/nyc-bridge-real Build/V15BridgeRepairCapture/bridge-repair-contact-fixture.txt | tee Build/V15BridgeRepairCapture/native-support-evidence.txt
+        shell: bash
+      - if: steps.bridge-scope.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V15-bridge-repair-candidate-evidence
+          path: |
+            Build/V8Capture/bridge-contact-receipt.json
+            Build/V15BridgeRepairCapture/bridge-repair-plan.json
+            Build/V15BridgeRepairCapture/bridge-repair-receipt.json
+            Build/V15BridgeRepairCapture/bridge-contact-evidence.json
+            Build/V15BridgeRepairCapture/bridge-repair-contact-fixture.txt
+            Build/V15BridgeRepairCapture/native-support-evidence.txt
+          if-no-files-found: error
   cpp:
     runs-on: ubuntu-24.04
     steps:
@@ -152,6 +194,8 @@ jobs:
       - run: |
           clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -g Engine/Native/World/NYCNativeCore.cpp Tests/Native/WorldStreamingTests.cpp -o /tmp/nyc-v8-tests
           /tmp/nyc-v8-tests
+          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -g Engine/Native/World/NYCNativeCore.cpp Tests/Native/BridgeContactTests.cpp -o /tmp/nyc-bridge-support
+          /tmp/nyc-bridge-support
           clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -g Engine/Native/World/NYCTraffic.cpp Tests/Native/TrafficTests.cpp -o /tmp/nyc-v8-traffic
           /tmp/nyc-v8-traffic
           clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -g Engine/Native/World/NYCNativeCore.cpp Engine/Native/World/NYCTraffic.cpp Tests/Native/TransitPassengerTests.cpp -o /tmp/nyc-v15-passenger

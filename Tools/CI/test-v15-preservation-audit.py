@@ -55,10 +55,10 @@ def main():
         assert report is not None and report["passed"] is True
         assert len(report["checks"]) == 15 and all(
             row["pass"] for row in report["checks"].values())
-        assert report["abi"]["structCount"] == 34 and report["abi"]["enumCount"] == 52
-        assert report["abi"]["functionCount"] == 106
+        assert report["abi"]["structCount"] == 36 and report["abi"]["enumCount"] == 55
+        assert report["abi"]["functionCount"] == 109
         assert report["abi"]["manifestSHA256"] == (
-            "a973a570045cb5b66cc4f12acb8d75e595661375544242c7ae425b8368b6ec7c")
+            "9be1b17f25e3180e5d8f38154be5d44c22ae9b1ee1b83c052fd4fa5736e6a25b")
         assert report["license"]["staticMembership"]["noticeLicenseComplete"] is False
         assert report["actualIPA"] is False and report["releaseAccepted"] is False
         require_consumer_compatible(fixture, report)

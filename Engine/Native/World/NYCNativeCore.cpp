@@ -17,7 +17,18 @@ constexpr int capacity = NYC_TILE_CAPACITY;
 constexpr double cell = 64.0, worldLimit = 1000000.0, speed = 44.4444444444;
 constexpr double step = 1.0 / 60.0;
 constexpr double carRadius=1.05, walkRadius=.30, maxDriveSpeed=32.0;
-struct PhysicsCell { std::vector<NYCObstacle> boxes; std::vector<NYCGroundTriangle> ground; std::vector<NYCAirObstacle> air; bool airReady=false; bool surveyedGround=false; bool layeredGround=false; uint32_t terrainEnd=0,roadEnd=0; std::vector<std::vector<uint32_t>> groundBins; };
+struct PhysicsCell {
+    std::vector<NYCObstacle> boxes;
+    std::vector<NYCGroundTriangle> ground;
+    std::vector<NYCAirObstacle> air;
+    bool airReady=false,surveyedGround=false,layeredGround=false;
+    uint32_t terrainEnd=0,roadEnd=0;
+    std::vector<std::vector<uint32_t>> groundBins;
+    // Never appended to ordinary ground. The candidate shares residency,
+    // transfer and retirement with its exact base cell.
+    std::vector<NYCBridgeContactTriangle> bridge;
+    uint64_t bridgeGeneration=0;
+};
 struct Slot { NYCTile tile{}; bool used=false; };
 struct Request { int x,z,priority; uint32_t state; };
 int tileIndex(double v) { return static_cast<int>(std::floor(v / cell)); }
@@ -429,6 +440,125 @@ extern "C" uint32_t nyc_world_resolve_support(const NYCWorld*w,double x,double z
     if(!chosen.layer)return 0;
     *out=chosen;return 1;
 }
+namespace {
+constexpr double bridgeGradeLimit=.25,bridgeSeedTolerance=.006;
+constexpr double bridgeSeamTolerance=.003,bridgeMaxProbe=.5,bridgeProbeStep=.05;
+bool bridgeIdentity(uint32_t bridge){
+    return bridge==NYC_BRIDGE_BROOKLYN||bridge==NYC_BRIDGE_VERRAZZANO;
+}
+bool bridgePoint(double x,double z){
+    return std::isfinite(x)&&std::isfinite(z)&&std::abs(x)<=worldLimit&&std::abs(z)<=worldLimit;
+}
+bool bridgeTriangleValid(const NYCBridgeContactTriangle&t){
+    if(!bridgeIdentity(t.bridge)||t.segment>=2000)return false;
+    const auto&g=t.surface;
+    const auto inside=[&](float px,float py,float pz){
+        return std::isfinite(px)&&std::isfinite(py)&&std::isfinite(pz)&&std::abs(py)<=10000&&
+            px>=0&&px<=cell&&pz>=0&&pz<=cell;
+    };
+    if(!inside(g.ax,g.ay,g.az)||!inside(g.bx,g.by,g.bz)||!inside(g.cx,g.cy,g.cz))return false;
+    const double ux=double(g.bx)-g.ax,uy=double(g.by)-g.ay,uz=double(g.bz)-g.az,
+        vx=double(g.cx)-g.ax,vy=double(g.cy)-g.ay,vz=double(g.cz)-g.az;
+    const double nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;
+    // Upward winding, non-degenerate footprint, bounded grade. Float32 seam
+    // fragments with unstable slopes must be repaired by the producer.
+    return ny>1e-7&&std::hypot(nx,nz)<=ny*bridgeGradeLimit+1e-10;
+}
+const PhysicsCell* bridgeCell(const NYCWorld*w,double x,double z,uint64_t generation){
+    if(!w||!generation||!bridgePoint(x,z))return nullptr;
+    const auto it=w->physics.find({tileIndex(x),tileIndex(z)});
+    if(it==w->physics.end()||!it->second.airReady||it->second.bridgeGeneration!=generation)return nullptr;
+    return &it->second;
+}
+// Query every candidate in the bounded cell. No default movement path
+// invokes this, so no new frame-loop work or elevated-ground teleport.
+bool selectBridge(const NYCWorld*w,double x,double z,double reference,double tolerance,
+    uint32_t bridge,uint64_t generation,const NYCBridgeSupportReceipt*prior,NYCBridgeSupportReceipt&out){
+    const auto*v=bridgeCell(w,x,z,generation);
+    if(!v||!bridgeIdentity(bridge)||!std::isfinite(reference)||std::abs(reference)>10000)return false;
+    double best=std::numeric_limits<double>::infinity(),minimum=best,maximum=-best;
+    NYCBridgeSupportReceipt result{};
+    for(uint32_t i=0;i<v->bridge.size();++i){
+        const auto&t=v->bridge[i];
+        if(t.bridge!=bridge||(prior&&std::abs(int64_t(t.segment)-prior->segment)>1))continue;
+        double height=0;
+        if(!layeredHeight(t.surface,x-tileIndex(x)*cell,z-tileIndex(z)*cell,height)||
+            std::abs(height-reference)>tolerance)continue;
+        minimum=std::min(minimum,height);maximum=std::max(maximum,height);
+        const double delta=std::abs(height-reference);
+        const bool previous=prior&&t.segment==prior->segment;
+        const bool chosenPrevious=prior&&result.segment==prior->segment;
+        const bool tie=std::abs(delta-best)<=1e-9;
+        if(!result.bridge||delta<best-1e-9||
+            (tie&&((previous&&!chosenPrevious)||(previous==chosenPrevious&&i<result.ordinal)))){
+            result={x,z,height,generation,bridge,t.segment,i};best=delta;
+        }
+    }
+    // Reject ambiguous overlapping candidate heights even when both are
+    // within the reference bound. Adjacent triangles may share an edge.
+    if(!result.bridge||maximum-minimum>bridgeSeamTolerance)return false;
+    out=result;return true;
+}
+bool validateBridgeReceipt(const NYCWorld*w,const NYCBridgeSupportReceipt&prior){
+    const auto*v=bridgeCell(w,prior.x,prior.z,prior.generation);
+    if(!v||!bridgeIdentity(prior.bridge)||prior.ordinal>=v->bridge.size()||
+        !std::isfinite(prior.height))return false;
+    const auto&t=v->bridge[prior.ordinal];double height=0;
+    return t.bridge==prior.bridge&&t.segment==prior.segment&&
+        layeredHeight(t.surface,prior.x-tileIndex(prior.x)*cell,prior.z-tileIndex(prior.z)*cell,height)&&
+        std::abs(height-prior.height)<=1e-7;
+}
+}
+extern "C" int nyc_world_set_bridge_contact_cell(NYCWorld*w,int32_t x,int32_t z,
+    const NYCBridgeContactTriangle*triangles,uint32_t count,uint64_t generation){
+    if(!w||!triangles||!count||count>NYC_BRIDGE_CONTACT_CAPACITY||!generation)return 0;
+    auto it=w->physics.find({x,z});
+    if(it==w->physics.end()||!it->second.airReady)return 0;
+    auto&v=it->second;
+    // A generation is immutable while resident. Identical idempotent
+    // replay succeeds, but a stale/altered same-generation receipt does not.
+    if(v.bridgeGeneration>generation)return 0;
+    for(uint32_t i=0;i<count;++i)if(!bridgeTriangleValid(triangles[i]))return 0;
+    if(v.bridgeGeneration==generation){
+        if(v.bridge.size()!=count)return 0;
+        for(uint32_t i=0;i<count;++i){
+            const auto&a=v.bridge[i];const auto&b=triangles[i];
+            const auto&p=a.surface;const auto&q=b.surface;
+            if(a.bridge!=b.bridge||a.segment!=b.segment||
+                p.ax!=q.ax||p.ay!=q.ay||p.az!=q.az||p.bx!=q.bx||p.by!=q.by||
+                p.bz!=q.bz||p.cx!=q.cx||p.cy!=q.cy||p.cz!=q.cz)return 0;
+        }
+        return 1;
+    }
+    try{
+        std::vector<NYCBridgeContactTriangle> staged(triangles,triangles+count);
+        v.bridge.swap(staged);v.bridgeGeneration=generation;return 1;
+    }catch(...){return 0;}
+}
+extern "C" uint32_t nyc_world_seed_bridge_support(const NYCWorld*w,double x,double z,double reference,
+    uint32_t bridge,uint64_t generation,NYCBridgeSupportReceipt*out){
+    if(!out)return 0;
+    NYCBridgeSupportReceipt candidate{};
+    if(!selectBridge(w,x,z,reference,bridgeSeedTolerance,bridge,generation,nullptr,candidate))return 0;
+    *out=candidate;return 1;
+}
+extern "C" uint32_t nyc_world_follow_bridge_support(const NYCWorld*w,const NYCBridgeSupportReceipt*prior,
+    double x,double z,NYCBridgeSupportReceipt*out){
+    if(!prior||!out||!bridgePoint(x,z)||!validateBridgeReceipt(w,*prior))return 0;
+    const double distance=std::hypot(x-prior->x,z-prior->z);
+    if(distance>bridgeMaxProbe+1e-10)return 0;
+    const int steps=std::max(1,int(std::ceil(distance/bridgeProbeStep)));
+    NYCBridgeSupportReceipt current=*prior;
+    for(int i=1;i<=steps;++i){
+        const double t=double(i)/steps,nx=prior->x+(x-prior->x)*t,nz=prior->z+(z-prior->z)*t;
+        NYCBridgeSupportReceipt next{};
+        const double horizontal=std::hypot(nx-current.x,nz-current.z);
+        if(!selectBridge(w,nx,nz,current.height,horizontal*bridgeGradeLimit+bridgeSeamTolerance,
+            current.bridge,current.generation,&current,next))return 0;
+        current=next;
+    }
+    *out=current;return 1;
+}
 extern "C" int nyc_world_transfer_surveyed_cells(NYCWorld*destination,NYCWorld*staging,
                                                  const int32_t*coordinates,uint32_t count){
     if(!destination||!staging||destination==staging||!coordinates||count==0||count>9)return 0;
@@ -509,7 +639,8 @@ extern "C" NYCPhysicsMemoryReceipt nyc_world_physics_memory(const NYCWorld*w,int
     out.groundBytes=v.ground.capacity()*sizeof(NYCGroundTriangle);
     out.obstacleBytes=v.boxes.capacity()*sizeof(NYCObstacle);
     out.airBytes=v.air.capacity()*sizeof(NYCAirObstacle);
-    out.cellBytes=sizeof(PhysicsCell)+v.groundBins.capacity()*sizeof(std::vector<uint32_t>);
+    out.cellBytes=sizeof(PhysicsCell)+v.groundBins.capacity()*sizeof(std::vector<uint32_t>)+
+        v.bridge.capacity()*sizeof(NYCBridgeContactTriangle);
     for(const auto& b:v.groundBins){
         out.binBytes+=b.capacity()*sizeof(uint32_t);
         out.binMemberships+=uint32_t(b.size());

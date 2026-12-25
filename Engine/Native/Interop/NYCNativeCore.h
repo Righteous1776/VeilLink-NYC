@@ -179,6 +179,34 @@ uint32_t nyc_world_resolve_support(const NYCWorld *world,double x,double z,doubl
 // call may still be blocked by ordinary collision or unavailable support.
 uint32_t nyc_world_walk_step_layered(NYCWorld *world,double x,double z,double seconds,
     uint32_t allowed,NYCSupportChoice *support);
+// Independent elevated roadway candidates, owned by the same streamed
+// physics cell. No legacy ground/drive/actor query can see this layer.
+// ID and generation must come from an independently verified producer;
+// this API does not itself grant world or gameplay admission.
+enum { NYC_BRIDGE_BROOKLYN=1,NYC_BRIDGE_VERRAZZANO=2,NYC_BRIDGE_CONTACT_CAPACITY=2048 };
+// X/Z remain the exact float32 coordinates local to the 64m visual cell;
+// Y is world elevation. Avoid quantizing their sum at far-world coordinates.
+typedef struct { NYCGroundTriangle surface; uint32_t bridge,segment; } NYCBridgeContactTriangle;
+typedef struct {
+    double x,z,height;
+    uint64_t generation;
+    uint32_t bridge,segment,ordinal;
+} NYCBridgeSupportReceipt;
+// Atomically attach a bounded, upward, clipped candidate to an existing
+// complete cell. Ordinary cell replacement/retirement invalidates it.
+// A failed install leaves all previous authority unchanged.
+int nyc_world_set_bridge_contact_cell(NYCWorld *world,int32_t x,int32_t z,
+    const NYCBridgeContactTriangle *triangles,uint32_t count,uint64_t generation);
+// Explicit seed requires identity, generation and near-exact reference
+// height. Never select the highest surface or switch to a different bridge.
+// Result remains unchanged on failure, and these queries do not move actors.
+uint32_t nyc_world_seed_bridge_support(const NYCWorld *world,double x,double z,double reference,
+    uint32_t bridge,uint64_t generation,NYCBridgeSupportReceipt *out);
+// Revalidate the old receipt, sample the bounded path (<=0.5m), require
+// adjacent segment continuity and same generation. No obstacle/lane/actor
+// clearance is implied; callers must not use it as gameplay authority.
+uint32_t nyc_world_follow_bridge_support(const NYCWorld *world,const NYCBridgeSupportReceipt *prior,
+    double x,double z,NYCBridgeSupportReceipt *out);
 // Read-only shelter: 0 exposed, 1 overhead solid mass, 2 unknown residency/invalid.
 uint32_t nyc_world_roof_cover(const NYCWorld *world,double x,double z,double eyeY);
 void nyc_world_reset_flight(NYCWorld *world,double heading);
