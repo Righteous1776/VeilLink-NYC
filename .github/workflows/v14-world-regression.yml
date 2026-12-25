@@ -16,6 +16,10 @@ on:
       - 'Tools/WorldCompiler/wall-fixtures.mjs'
       - 'Tools/WorldCompiler/verify-native-packs.mjs'
       - 'Tests/Native/surface-fixtures.test.mjs'
+      - 'Tools/WorldCompiler/bridge-contact-*.mjs'
+      - 'Tools/WorldCompiler/capture-scenery.mjs'
+      - 'Tools/WorldCompiler/compile-scenery.mjs'
+      - 'Tests/Native/bridge-contact-evidence.test.mjs'
       - 'Tools/WorldCompiler/capture-static.mjs'
       - 'Tools/WorldCompiler/capture-terrain.mjs'
 permissions:
@@ -34,7 +38,7 @@ jobs:
           node-version: '22'
       - run: npm ci --no-audit --no-fund
       # Fail on source/geometry contracts before installing Chromium.
-      - run: node --test Tests/Native/liberty-hd.test.mjs Tests/Native/urban-environment.test.mjs Tests/Native/landmark-restoration.test.mjs Tests/Native/landmark-detail.test.mjs Tests/Native/geometry-attributes.test.mjs Tests/Native/material-protocol.test.mjs Tests/Native/landmark-audit.test.mjs Tests/Native/landmark-material-capture.test.mjs Tests/Native/world-lines.test.mjs Tests/Native/massing-chunks.test.mjs Tests/Native/static-chunks.test.mjs Tests/Native/actor-pack.test.mjs Tests/Native/borough-chunks.test.mjs Tests/Native/facade-parity.test.mjs Tests/Native/furniture-pack.test.mjs Tests/Native/landmark-collision.test.mjs Tests/Native/street-source.test.mjs Tests/Native/surface-fixtures.test.mjs
+      - run: node --test Tests/Native/liberty-hd.test.mjs Tests/Native/urban-environment.test.mjs Tests/Native/landmark-restoration.test.mjs Tests/Native/landmark-detail.test.mjs Tests/Native/geometry-attributes.test.mjs Tests/Native/material-protocol.test.mjs Tests/Native/landmark-audit.test.mjs Tests/Native/landmark-material-capture.test.mjs Tests/Native/world-lines.test.mjs Tests/Native/massing-chunks.test.mjs Tests/Native/static-chunks.test.mjs Tests/Native/actor-pack.test.mjs Tests/Native/borough-chunks.test.mjs Tests/Native/facade-parity.test.mjs Tests/Native/furniture-pack.test.mjs Tests/Native/bridge-contact-evidence.test.mjs Tests/Native/landmark-collision.test.mjs Tests/Native/street-source.test.mjs Tests/Native/surface-fixtures.test.mjs
       - run: node --check Tools/WorldCompiler/capture-street.mjs
       - uses: actions/setup-python@v5
         with:
@@ -79,6 +83,11 @@ jobs:
           python3 Tests/Native/prepare-v14-world-engine-audit.py Build/NativeWorld /tmp/nyc-world-input.txt
           clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Engine/Native/World/NYCTraffic.cpp Tests/Native/V14WorldEngineAudit.cpp -o /tmp/nyc-world-audit
           /tmp/nyc-world-audit /tmp/nyc-world-input.txt --strict
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NYC-V15-bridge-contact-evidence
+          path: Build/V8Capture/bridge-contact-evidence.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: NYC-V8-native-geographic-lines

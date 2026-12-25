@@ -184,10 +184,23 @@ test('native light effects retain source plane dimensions and bounded inline upl
  const contact=await readFile('Apps/NYC-iOS/NativeV8/NYCV13Contact.metal','utf8');
  const shaft=await readFile('Apps/NYC-iOS/NativeV8/NYCV13Steam.metal','utf8');
  const actors=await readFile('Apps/NYC-iOS/NativeV8/NYCV8Actors.swift','utf8');
- assert.ok(contact.includes('pose.y+.018f')&&contact.includes('chassis*.72f+core*.18f+wheel*.18f'));
+ // V15 uses the original 18mm offset *above the rotated surface*, not
+ // the old flat-pose plane. Retain the exact mask and assert slope coupling.
+ assert.ok(contact.includes('v15TrafficSurfaceRotate(float3(local.x,0,local.y),size.zw)')&&
+   contact.includes('pose.y+surface.y+.018f')&&contact.includes('chassis*.72f+core*.18f+wheel*.18f'));
+ assert.ok(actors.includes('contactInstances.append(SIMD4(width,length,values[i+2].x,values[i+2].y))'));
  assert.ok(shaft.includes('float2(54,92)')&&shaft.includes('radial*rays*angle*sunActive*.065f'));
  assert.ok(actors.includes('contact(sedans,2.22,5.05)')&&actors.includes('contact(buses,2.92,12.1)'));
- assert.equal(actors.split('by:256').length-1,4);
+ // The old fourth loop was the legacy opaque traffic upload. Check the
+ // three surviving two-vector inline paths individually so an omitted
+ // contact, flare or signal cap cannot pass by counting unrelated loops.
+ const bounded=[actors.slice(actors.indexOf('if showSignals {'),actors.indexOf('if firstPersonSedan && drive.ready',actors.indexOf('if showSignals {'))),
+   actors.slice(actors.indexOf('func drawContactShadows('),actors.indexOf('func drawLampFlares(')),
+   actors.slice(actors.indexOf('func drawLampFlares('),actors.indexOf('func drawCockpitGlazing('))];
+ for(const path of bounded){
+   assert.equal(path.split('by:256').length-1,1);
+   assert.ok(path.includes('min(256,ptr.count-start)')&&path.includes('length:count*16,index:2')&&path.includes('instanceCount:count/2'));
+ }
  for(const count of [1,127,128,129,257,504]){
   let sum=0;
   for(let start=0;start<count*2;start+=256){

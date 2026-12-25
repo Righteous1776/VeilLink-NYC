@@ -9,6 +9,7 @@ import {injectUrbanTSL,injectUrbanBorough} from './urban-environment.mjs';
 import {injectLandmarkSwatches,capturedLandmarkRGB} from './landmark-material-capture.mjs';
 import {resolve,dirname} from 'node:path';
 import {bakeIronFence} from './iron-fence.mjs';
+import {injectBridgeContactIdentity,recordBridgeContact} from './bridge-contact-source.mjs';
 const root=resolve('Engine/Scene/js'), output=resolve('Build/V8Capture');
 await mkdir(output,{recursive:true});
 const original=resolve(root,'city-grid.js');
@@ -26,12 +27,13 @@ await build({
     const createMaterialRegistry = ${createMaterialRegistry.toString()};
     const createAttributeCapture = ${createAttributeCapture.toString()};
     const bakeIronFence = ${bakeIronFence.toString()};
+    const recordBridgeContact = ${recordBridgeContact.toString()};
     globalThis.nycCaptureScenery=()=>{
       const scene=new THREE.Scene(), grid=buildCityGrid(scene), bridges=buildBoroughs(scene,{sidewalks:[]});
       if(!grid.nativeStatic||!bridges.nativeBridges)throw Error('missing static capture hook');
       const matrices=new THREE.Matrix4(), world=new THREE.Matrix4(), p=new THREE.Vector3();
       const emittedScopes={},registry=createMaterialRegistry(),attributes=createAttributeCapture(THREE);
-      const out=[]; const stats={landmarkMeshes:0,groundMeshes:0,landmarkTriangles:0,groundTriangles:0,fenceSourceTriangles:0,fenceBakedTriangles:0};
+      const out=[],bridgeContacts=[]; const stats={landmarkMeshes:0,groundMeshes:0,landmarkTriangles:0,groundTriangles:0,fenceSourceTriangles:0,fenceBakedTriangles:0};
       function emit(obj,category,override){
         if(!obj.isMesh||!obj.visible)return;
         const isFence=obj.material?.userData?.nativeIronFence===true;
@@ -54,6 +56,11 @@ await build({
         for(let inst=0;inst<count;inst++){
           if(obj.isInstancedMesh){obj.getMatrixAt(inst,matrices);world.multiplyMatrices(obj.matrixWorld,matrices);}
           else world.copy(obj.matrixWorld);
+          const contact=obj.userData?.nativeBridgeContacts?.[inst];
+          if(contact){
+            if(category!=='landmark'||!obj.isInstancedMesh||isFence)throw Error('unexpected bridge contact mesh');
+            recordBridgeContact(bridgeContacts,contact,pos,idx,out.length/11);
+          }
           attributes.begin(world);
           for(let i=0;i<n;i+=3){
             for(let j=0;j<3;j++){
@@ -71,7 +78,8 @@ await build({
       for(const item of grid.nativeStatic)item.object.traverse(obj=>emit(obj,'ground',item.rgb));
       for(const object of bridges.nativeBridges)object.traverse(obj=>emit(obj,'landmark',null));
       if(stats.landmarkTriangles<1000||stats.groundTriangles<1000)throw Error('unexpectedly empty original static geometry');
-      return {triangles:out,stats,sourceScopes:bridges.sourceScopes,emittedScopes,materials:registry.materials,triangleMaterialIDs:registry.triangleMaterialIDs,vertexAttributes:attributes.values};
+      if(!bridgeContacts.length||bridgeContacts.length>6000)throw Error('bridge contact source count');
+      return {triangles:out,stats,bridgeContacts,sourceScopes:bridges.sourceScopes,emittedScopes,materials:registry.materials,triangleMaterialIDs:registry.triangleMaterialIDs,vertexAttributes:attributes.values};
     };
   `},bundle:true,format:'iife',platform:'browser',target:'es2022',outfile:resolve(output,'scenery.js'),
   plugins:[{name:'capture-scenery',setup(b){
@@ -101,7 +109,7 @@ await build({
     });
     b.onLoad({filter:/boroughs\.js$/},async args=>{
       if(resolve(args.path)!==borough)return;
-      let raw=await readFile(args.path,'utf8');
+      let raw=injectBridgeContactIdentity(await readFile(args.path,'utf8'));
       // Native visual detail only. Decorative bridge-edge trim follows the
       // authored deck curve, never changes its roadway/collision or routes.
       const detailAnchor='    // Deck lamps every 15 m along both parapets';
