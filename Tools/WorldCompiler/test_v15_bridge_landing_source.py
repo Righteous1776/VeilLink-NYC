@@ -13,6 +13,7 @@ from v15_bridge_landing_source import (
     BRIDGE_PINS, SOURCE_PINS, IDS, CANDIDATE, Landing, Survey, StaticSource,
     clip_corridor, projected_height, projected_point_in_convex, box_polygon,
     obstruction_record, load_landings, report, canonical, sha, pinned_chunks, nearest_on_line,
+    survey_report, datum_pair_screen, survey_set_report, verify_retained_survey,
 )
 from pack_v15_elevation import HEADER, MISSING
 
@@ -137,6 +138,25 @@ class SurveyTests(unittest.TestCase):
         for x,z in ((32.25,32.75),(64.01,32.99),(63.99,32.01)):
             self.assertAlmostEqual(survey.height(x,z),(100+2*(x-xx)+3*(z-zz))/100)
         self.assertEqual(survey.summary["validNodes"],self.sr["totalNodes"])
+    def test_terminal_probes_are_unique(self):
+        s=survey_report(Survey(self.root,self.l),self.l)
+        self.assertEqual(s["endpointProbes"],5)
+        self.assertEqual(s["endpointValid"],5)
+        self.assertEqual(s["endpointDistinctAdditionalProbes"],2)
+        self.assertEqual(s["probes"],s["ribbonProbes"]+2)
+        self.assertEqual(s["probes"],len({(r["station"],r["lateral"]) for r in s["probeRows"]}))
+        self.assertEqual(sum("endpoint" in r["roles"] for r in s["probeRows"]),5)
+        self.assertEqual(sum(len(r["roles"])==2 for r in s["probeRows"]),3)
+    def test_constant_translation_bound_and_missing_endpoint(self):
+        a=dict(endpointValid=5,endpointCenterNAVD88=4.,endpointRawDifferenceRange=[-5.,-3.])
+        b=dict(endpointValid=5,endpointCenterNAVD88=24.,endpointRawDifferenceRange=[-27.,-23.])
+        m=datum_pair_screen(a,b)
+        self.assertEqual(m["centerHeightDifferenceMeters"],20.)
+        self.assertEqual(m["minimumResidualCenterlineOnlyMeters"],10.)
+        self.assertEqual(m["bestConstantTranslationMaxResidualMeters"],12.)
+        self.assertEqual(m["requiredRawOffsetsRange"],[3.,27.])
+        b["endpointValid"]=4
+        self.assertEqual(datum_pair_screen(a,b)["status"],"held-incomplete-endpoint-measurements")
     def test_wrong_landing(self):
         other=Landing("bad",(1024.,1024.),(1.,0.),12.,32.,((0.,0.),(32.,5.)))
         with self.assertRaisesRegex(ValueError,"receipt identity"): Survey(self.root,other)
@@ -204,12 +224,34 @@ def exact_regression(bridge_root,static_root):
     print("EXACT BRIDGE LANDING SOURCE: 79 scoped cells, 0 existing regional overlap, "
           "25/100 exterior road probes, 0/100 sidewalk, 1 potential source obstacle; held")
 
+def exact_survey_regression(bridge_root,static_root,survey_root):
+    landings=load_landings(bridge_root)
+    src=StaticSource(static_root)
+    r=survey_set_report(landings,src,survey_root)
+    assert r["totalRequestedCells"]==79 and r["totalMeasuredNodes"]==r["totalSurveyNodes"]==325828
+    assert r["totalUniqueProbes"]==3734 and r["totalMissingProbes"]==0
+    assert [p["survey"]["endpointValid"] for p in r["landings"]]==[5]*4
+    assert [p["survey"]["probes"] for p in r["landings"]]==[233,1055,1223,1223]
+    assert abs(r["bridgeDatumScreens"]["verrazzano"]["centerHeightDifferenceMeters"]-21.03686)<1e-5
+    assert abs(r["bridgeDatumScreens"]["verrazzano"]["bestConstantTranslationMaxResidualMeters"]-11.505059)<1e-5
+    assert abs(r["bridgeDatumScreens"]["brooklyn"]["bestConstantTranslationMaxResidualMeters"]-2.996753)<1e-5
+    first=landings["brooklyn-start"];survey=Survey(survey_root/first.name/"Elevation",first)
+    survey.summary["mosaicSHA256"]="0"*64
+    try:verify_retained_survey(survey,first)
+    except ValueError:pass
+    else:raise AssertionError("retained survey identity mismatch accepted")
+    print("EXACT SURVEY: 325828/325828 measured nodes, 3734 unique probes, 20/20 endpoints, held")
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--bridge-root",type=Path)
     parser.add_argument("--static-root",type=Path)
+    parser.add_argument("--survey-root",type=Path)
     args=parser.parse_args()
     if args.bridge_root or args.static_root:
         assert args.bridge_root and args.static_root
         exact_regression(args.bridge_root,args.static_root)
+    if args.survey_root:
+        assert args.bridge_root and args.static_root
+        exact_survey_regression(args.bridge_root,args.static_root,args.survey_root)
     unittest.main(argv=[__file__],verbosity=2)

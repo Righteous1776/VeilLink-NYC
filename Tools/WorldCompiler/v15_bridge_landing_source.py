@@ -39,6 +39,33 @@ SOURCE_PINS = {
     "wall-fixture-collision.json": "061e1eec9ed8efd3f0416cb85a0344ca4cb7fc439186ded5199511333509480a",
     "street-fixture-collision.json": "f9e4e9c03be71633c316061e9832b57aefbacf3e7cfcf2d03c618d31ca0da846",
 }
+RETAINED_SURVEY_ARTIFACT = 17817356966
+RETAINED_SURVEY_PINS = {
+    "brooklyn-end": {
+        "sourceReceiptSHA256": "1a4f97e5b50da1d5e340148adab344b17d3229de69df4268e0aa1f7bef12e0ab",
+        "indexSHA256": "658f957b946f999287f39bf28e8d2831a2f43d9b42f784174aed037f2b997ac7",
+        "mosaicSHA256": "df8340fb7111aad5c70c2a1d79c93e11a1ae9aa9c0f68b33ec50f37836096833",
+        "catalogSHA256": "4d0c872df700311659888aec45ea607701254da89fbe14f1cc4b1f347affb97b"
+    },
+    "brooklyn-start": {
+        "sourceReceiptSHA256": "67d9f90a289ab39e6fa116d906018ebca9561296533cc22ee4dee0b9b3920469",
+        "indexSHA256": "978e062eb1ac4b1f16b30424d9f6d5b23a4eec4e01461e9ec22cd53a5de97272",
+        "mosaicSHA256": "18dbcc5f3505c7217322ac3ed489622064c7de8d629955906743c8c64fec8fc9",
+        "catalogSHA256": "4d0c872df700311659888aec45ea607701254da89fbe14f1cc4b1f347affb97b"
+    },
+    "verrazzano-end": {
+        "sourceReceiptSHA256": "dfedc222cb04821da30841e5a19279a8d31eeb7761010b24746b9f6fc7bde4a0",
+        "indexSHA256": "a8cc8ae146a426eacba8365fd62bde4947789c8114db6b0bfd2b9ab46db86b54",
+        "mosaicSHA256": "05904a7e8583e2c096c002236426a11e7b4faf519c24bce3e2da05d735afb366",
+        "catalogSHA256": "4d0c872df700311659888aec45ea607701254da89fbe14f1cc4b1f347affb97b"
+    },
+    "verrazzano-start": {
+        "sourceReceiptSHA256": "70784bdeb9c949c795174035d4a85c3c51eb54154157ab8f8054ffd8118186f9",
+        "indexSHA256": "fde79c2e285a72924510275328d4760b6886d0da2bbc3100b9d2f2d2de31c8f8",
+        "mosaicSHA256": "c2aeeccd60e558c7deacbf559056328c703d45c6e1e0c987fcb7166e79362ba7",
+        "catalogSHA256": "4d0c872df700311659888aec45ea607701254da89fbe14f1cc4b1f347affb97b"
+    }
+}
 CANDIDATE = "6a9e051b5653b1514819bdeba3279237bf009f7603625a6f52e866bcabddb86b"
 CELL = 64
 OUTSIDE = 32.0
@@ -547,26 +574,86 @@ class Survey:
 
 def survey_report(survey,landing):
     n=math.ceil((landing.inner+OUTSIDE)/2)
-    rows=[]
+    rows={}
+    def sample(s,l,role):
+        if abs(s)<EPS:
+            s=0.
+        if abs(l)<EPS:
+            l=0.
+        key=(s,l)
+        if key not in rows:
+            x,z=landing.world(s,l)
+            ground=survey.height(x,z);deck=landing.height(s)
+            rows[key]=dict(station=s,lateral=l,groundNAVD88=ground,sourceDeckY=deck,
+                           rawDifference=deck-ground if deck is not None and ground is not None else None,
+                           roles=[])
+        rows[key]["roles"].append(role)
+        return rows[key]
     for i in range(n+1):
         s=-OUTSIDE+(landing.inner+OUTSIDE)*i/n
         for frac in (-.5,-.33,-.16,0.,.16,.33,.5):
-            l=landing.width*frac;x,z=landing.world(s,l)
-            ground=survey.height(x,z);deck=landing.height(s)
-            rows.append(dict(station=s,lateral=l,groundNAVD88=ground,sourceDeckY=deck,
-                             rawDifference=deck-ground if deck is not None and ground is not None else None))
-    for frac in (-.5,-.25,0.,.25,.5):
-        l=landing.width*frac
-        ground=survey.height(*landing.world(0,l))
-        rows.append(dict(station=0.,lateral=l,groundNAVD88=ground,sourceDeckY=0.,
-                         rawDifference=None if ground is None else -ground))
-    missing=sum(r["groundNAVD88"] is None for r in rows)
-    join=[r["rawDifference"] for r in rows if r["station"]==0. and r["rawDifference"] is not None]
+            sample(s,landing.width*frac,"ribbon")
+    endpoint=[sample(0.,landing.width*f,"endpoint") for f in (-.5,-.25,0.,.25,.5)]
+    need(len({(r["station"],r["lateral"]) for r in endpoint})==5,"endpoint identity")
+    missing=sum(r["groundNAVD88"] is None for r in rows.values())
+    join=[r["rawDifference"] for r in endpoint if r["rawDifference"] is not None]
+    measured=[r["groundNAVD88"] for r in endpoint if r["groundNAVD88"] is not None]
+    crossfall=[abs(a["groundNAVD88"]-b["groundNAVD88"])/(b["lateral"]-a["lateral"])
+               for a,b in zip(endpoint,endpoint[1:]) if a["groundNAVD88"] is not None
+               and b["groundNAVD88"] is not None]
     return dict(**survey.summary,probes=len(rows),missingProbes=missing,
-                endpointProbes=5,endpointValid=len(join),endpointRawDifferenceRange=
-                [min(join),max(join)] if join else None,probeRows=rows,
+                ribbonProbes=(n+1)*7,endpointProbes=5,endpointValid=len(join),
+                endpointDistinctAdditionalProbes=len(rows)-(n+1)*7,
+                endpointRawDifferenceRange=[min(join),max(join)] if join else None,
+                endpointCenterNAVD88=endpoint[2]["groundNAVD88"],
+                endpointTerrainReliefMeters=max(measured)-min(measured) if len(measured)==5 else None,
+                endpointMaxAdjacentTerrainGrade=max(crossfall) if len(crossfall)==4 else None,
+                probeRows=list(rows.values()),
                 datumJoin="held-unestablished-bridge-source-datum",
                 deploymentStatus="survey-only-not-world-contact")
+
+
+def verify_retained_survey(survey,landing):
+    expected=RETAINED_SURVEY_PINS[landing.name]
+    need(all(survey.summary[k]==v for k,v in expected.items()),"retained survey artifact identity")
+
+
+def datum_pair_screen(a,b):
+    """Constant-translation feasibility only, not a design or authority.
+    All five terminal samples on both ends must exist; with equal source
+    terminal Y=0, the required corrections are individual NAVD88 heights.
+    Half the range is the best possible maximum residual for any translation.
+    No arbitrary choice of shared datum or altered bridge clearance.
+    """
+    results=[a,b]
+    if any(r["endpointValid"]!=5 or r["endpointCenterNAVD88"] is None for r in results):
+        return dict(status="held-incomplete-endpoint-measurements")
+    values=[-v for r in results for v in r["endpointRawDifferenceRange"]]
+    lo,hi=min(values),max(values)
+    return dict(status="held-no-vertical-datum-transform-established",
+                centerHeightDifferenceMeters=abs(a["endpointCenterNAVD88"]-b["endpointCenterNAVD88"]),
+                requiredRawOffsetsRange=[lo,hi],
+                bestConstantTranslationMaxResidualMeters=(hi-lo)/2,
+                minimumResidualCenterlineOnlyMeters=abs(a["endpointCenterNAVD88"]-b["endpointCenterNAVD88"])/2)
+
+
+def survey_set_report(landings,source,root):
+    reports=[]
+    for key in IDS:
+        l=landings[key];survey=Survey(Path(root)/key/"Elevation",l)
+        verify_retained_survey(survey,l)
+        reports.append(report(l,source,survey))
+    by_id={r["id"]:r["survey"] for r in reports}
+    return dict(schema="nyc-v15-bridge-landing-survey-set.v2",admission="held-not-runtime-authority",
+                candidateSourceSHA256=CANDIDATE,retainedSurveyArtifact=RETAINED_SURVEY_ARTIFACT,
+                totalRequestedCells=sum(r["cells"] for r in reports),
+                totalSurveyNodes=sum(r["survey"]["nodes"] for r in reports),
+                totalMeasuredNodes=sum(r["survey"]["validNodes"] for r in reports),
+                totalUniqueProbes=sum(r["survey"]["probes"] for r in reports),
+                totalMissingProbes=sum(r["survey"]["missingProbes"] for r in reports),
+                bridgeDatumScreens={bridge:datum_pair_screen(by_id[bridge+"-start"],by_id[bridge+"-end"])
+                                    for bridge in ("brooklyn","verrazzano")},
+                landings=reports)
 
 
 def report(landing,source,survey=None):
@@ -598,12 +685,17 @@ def main():
     p.add_argument("--landing",choices=IDS)
     p.add_argument("--static",type=Path)
     p.add_argument("--survey",type=Path)
+    p.add_argument("--survey-set",type=Path)
+    p.add_argument("--require-retained-survey",action="store_true")
     p.add_argument("--acquire",type=Path)
     p.add_argument("--out",type=Path,required=True)
     a=p.parse_args()
     landings=load_landings(a.bridge_root)
-    if a.acquire:
-        need(a.landing is not None and a.survey is None and a.static is not None,"acquisition scope")
+    if a.survey_set:
+        need(a.static is not None and not any((a.landing,a.survey,a.acquire)), "survey set scope")
+        result=survey_set_report(landings,StaticSource(a.static),a.survey_set)
+    elif a.acquire:
+        need(a.landing is not None and a.survey is None and a.static is not None and not a.require_retained_survey,"acquisition scope")
         # Detect corruption of retained inputs before external acquisition.
         source=StaticSource(a.static)
         l=landings[a.landing]
@@ -620,14 +712,18 @@ def main():
         source=StaticSource(a.static)
         if a.landing:
             l=landings[a.landing]
-            result=report(l,source,Survey(a.survey,l) if a.survey else None)
+            survey=Survey(a.survey,l) if a.survey else None
+            if a.require_retained_survey:
+                need(survey is not None,"retained survey required")
+                verify_retained_survey(survey,l)
+            result=report(l,source,survey)
         else:
-            need(a.survey is None,"single landing survey only")
+            need(a.survey is None and not a.require_retained_survey,"single landing survey only")
             result=dict(schema="nyc-v15-bridge-landing-source-set.v1",
                         admission="held-not-runtime-authority",
                         landings=[report(landings[k],source) for k in IDS])
     else:
-        need(a.survey is None and a.landing is None,"survey needs retained source")
+        need(a.survey is None and a.landing is None and not a.require_retained_survey,"survey needs retained source")
         result=dict(schema="nyc-v15-bridge-landing-survey-plan.v1",candidateSourceSHA256=CANDIDATE,
                     landings=[landings[k].summary() for k in IDS])
     out_json(a.out,result)

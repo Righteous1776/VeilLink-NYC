@@ -7,6 +7,11 @@ on:
       - 'Tools/WorldCompiler/test_v15_bridge_landing_source.py'
       - '.github/workflows/v15-bridge-landing-source.yml'
   workflow_dispatch:
+    inputs:
+      acquire_fresh:
+        description: 'Explicitly acquire new NOAA windows instead of replaying the verified retained R96 source'
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -51,8 +56,37 @@ jobs:
           path: Build/BridgeSource/Evidence
           if-no-files-found: error
           retention-days: 30
-      - run: python3 -m pip install 'numpy>=1.26,<3' 'rasterio>=1.4,<2' 'pyproj>=3.6,<4' 'affine>=2.4,<3'
+      - name: Reuse exact qualified R96 surveyed windows (no network reacquisition)
+        if: github.event_name != 'workflow_dispatch' || !inputs.acquire_fresh
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 17817356966
+          run-id: 51706866993
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: Build/BridgeSource/RetainedSurveys
+      - name: Replay all measured windows and diagnose constant datum-offset infeasibility
+        if: github.event_name != 'workflow_dispatch' || !inputs.acquire_fresh
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 Tools/WorldCompiler/v15_bridge_landing_source.py Build/BridgeSource/Bridge/V15BridgeRepairCapture \
+            --static Build/BridgeSource/Original --survey-set Build/BridgeSource/RetainedSurveys \
+            --out Build/BridgeSource/Replay/landing-survey-set.json
+          python3 Tools/WorldCompiler/test_v15_bridge_landing_source.py \
+            --bridge-root Build/BridgeSource/Bridge/V15BridgeRepairCapture --static-root Build/BridgeSource/Original \
+            --survey-root Build/BridgeSource/RetainedSurveys
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'workflow_dispatch' || !inputs.acquire_fresh
+        with:
+          name: v15-bridge-landing-survey-replay
+          path: Build/BridgeSource/Replay
+          retention-days: 30
+          if-no-files-found: error
+      - if: github.event_name == 'workflow_dispatch' && inputs.acquire_fresh
+        run: python3 -m pip install 'numpy>=1.26,<3' 'rasterio>=1.4,<2' 'pyproj>=3.6,<4' 'affine>=2.4,<3'
       - name: Acquire and replay four independent bounded NOAA windows
+        if: github.event_name == 'workflow_dispatch' && inputs.acquire_fresh
         shell: bash
         run: |
           set -euo pipefail
@@ -72,7 +106,7 @@ jobs:
           done
           exit "$failed"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.acquire_fresh
         with:
           name: v15-bridge-landing-survey-windows
           path: Build/BridgeSource/Surveys
