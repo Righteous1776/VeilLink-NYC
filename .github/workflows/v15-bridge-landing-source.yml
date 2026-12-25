@@ -1,0 +1,80 @@
+name: V15 isolated bridge landing surveyed source (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_bridge_landing_source.py'
+      - 'Tools/WorldCompiler/test_v15_bridge_landing_source.py'
+      - '.github/workflows/v15-bridge-landing-source.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Reuse exact hosted R95 bridge evidence
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 17814445630
+          run-id: 51698692254
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: Build/BridgeSource/Bridge
+      - name: Reuse exact immutable original geographic pack
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16063494903
+          run-id: 47828924921
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: Build/BridgeSource/Original
+      - name: Verify exact input identities and original geometry; preserve independent audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          B=Build/BridgeSource/Bridge/V15BridgeRepairCapture
+          S=Build/BridgeSource/Original
+          O=Build/BridgeSource/Evidence
+          python3 Tools/WorldCompiler/test_v15_bridge_landing_source.py --bridge-root "$B" --static-root "$S"
+          python3 Tools/WorldCompiler/v15_bridge_landing_source.py "$B" --static "$S" --out "$O/retained-source-audit.json"
+          python3 Tools/WorldCompiler/v15_bridge_landing_source.py "$B" --out "$O/survey-plan.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-bridge-landing-retained-source-audit
+          path: Build/BridgeSource/Evidence
+          if-no-files-found: error
+          retention-days: 30
+      - run: python3 -m pip install 'numpy>=1.26,<3' 'rasterio>=1.4,<2' 'pyproj>=3.6,<4' 'affine>=2.4,<3'
+      - name: Acquire and replay four independent bounded NOAA windows
+        shell: bash
+        run: |
+          set -euo pipefail
+          B=Build/BridgeSource/Bridge/V15BridgeRepairCapture
+          S=Build/BridgeSource/Original
+          failed=0
+          for landing in brooklyn-start brooklyn-end verrazzano-start verrazzano-end; do
+            mkdir -p "Build/BridgeSource/Surveys/$landing"
+            if python3 Tools/WorldCompiler/v15_bridge_landing_source.py "$B" --landing "$landing" --static "$S" \
+                --acquire "Build/BridgeSource/Surveys/$landing/Elevation" \
+                --out "Build/BridgeSource/Surveys/$landing/report.json"; then
+              echo "$landing: surveyed source replayed, still held"
+            else
+              echo "::error::$landing surveyed intake failed; other windows remain independent"
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-bridge-landing-survey-windows
+          path: Build/BridgeSource/Surveys
+          retention-days: 30
+          if-no-files-found: warn
