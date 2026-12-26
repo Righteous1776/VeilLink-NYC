@@ -14,6 +14,15 @@ private struct CellReplay: Encodable {
     let x, z: Int32
     let reservedBytes, decodedBytes: Int
     let firstReadMS, repeatReadMS: Double
+    let revision: String
+}
+
+private struct PackIndexCensus: Encodable {
+    let pack: String
+    let indexedCellCount: Int
+    let maxReservedBytes, maxDecodedBytes: Int
+    let maxReservedCellX, maxReservedCellZ: Int32
+    let maxDecodedCellX, maxDecodedCellZ: Int32
 }
 
 private struct BundleEvidence: Encodable {
@@ -22,6 +31,7 @@ private struct BundleEvidence: Encodable {
     let scope: String
     let startupFileCount: Int
     let preflightMS: Double
+    let nativePackIndexCensus: [PackIndexCensus]
     let nativeCellReplay: [CellReplay]
     let actualAppLaunch = false
     let physicalDeviceMeasured = false
@@ -29,19 +39,36 @@ private struct BundleEvidence: Encodable {
 }
 
 #if V15_NATIVE_PACK_REPLAY
-private func replay(_ directory: URL) throws -> [CellReplay] {
+private func replay(_ directory: URL) throws -> (census: [PackIndexCensus], rows: [CellReplay]) {
+    let reservationLimit = 16 * 1024 * 1024
+    var census: [PackIndexCensus] = []
     var rows: [CellReplay] = []
     for kind in [V8PackKind.lines, .massing, .skyline, .staticMesh, .scenery, .boroughs, .terrain, .street] {
         let pack = try V8LinePack(directory: directory, kind: kind)
         let cells = pack.indexedCells.sorted { ($0.x, $0.z) < ($1.x, $1.z) }
         try require(!cells.isEmpty, "Missing indexed cells: " + kind.stem)
-        let sample = Set([0, cells.count / 2, cells.count - 1]).sorted()
-        for index in sample {
-            let id = cells[index]
+        let sizes = try cells.map { id in
             let reserved = pack.readReservationBytes(id)
             let decoded = pack.decodedBytes(id)
-            try require(decoded > 0 && reserved >= decoded && reserved <= 16 * 1024 * 1024,
-                        "Sample exceeds bounded read reservation: " + kind.stem)
+            try require(decoded > 0 && reserved >= decoded && reserved <= reservationLimit,
+                        "Invalid read reservation: \(kind.stem) (\(id.x), \(id.z)) reserved=\(reserved) decoded=\(decoded)")
+            return (reserved: reserved, decoded: decoded)
+        }
+        var largestReservation = 0
+        var largestDecoded = 0
+        for index in sizes.indices {
+            if sizes[index].reserved > sizes[largestReservation].reserved { largestReservation = index }
+            if sizes[index].decoded > sizes[largestDecoded].decoded { largestDecoded = index }
+        }
+        census.append(.init(pack: kind.stem, indexedCellCount: cells.count,
+                            maxReservedBytes: sizes[largestReservation].reserved,
+                            maxDecodedBytes: sizes[largestDecoded].decoded,
+                            maxReservedCellX: cells[largestReservation].x, maxReservedCellZ: cells[largestReservation].z,
+                            maxDecodedCellX: cells[largestDecoded].x, maxDecodedCellZ: cells[largestDecoded].z))
+        let sample = Set([0, cells.count / 2, cells.count - 1, largestReservation, largestDecoded]).sorted()
+        for index in sample {
+            let id = cells[index]
+            let (reserved, decoded) = sizes[index]
             func read() throws -> (revision: String, milliseconds: Double) {
                 let start = ProcessInfo.processInfo.systemUptime
                 return try autoreleasepool {
@@ -55,10 +82,11 @@ private func replay(_ directory: URL) throws -> [CellReplay] {
             let repeatRead=try read()
             try require(first.revision == repeatRead.revision, "Native replay changed cell identity: " + kind.stem)
             rows.append(.init(pack: kind.stem, x: id.x, z: id.z, reservedBytes: reserved,
-                              decodedBytes: decoded, firstReadMS: first.milliseconds, repeatReadMS: repeatRead.milliseconds))
+                              decodedBytes: decoded, firstReadMS: first.milliseconds,
+                              repeatReadMS: repeatRead.milliseconds, revision: first.revision))
         }
     }
-    return rows
+    return (census, rows)
 }
 #endif
 
@@ -92,13 +120,14 @@ private func run(_ args: [String]) throws {
     }
     let preflightMS = (ProcessInfo.processInfo.systemUptime - start) * 1000
     #if V15_NATIVE_PACK_REPLAY
-    let rows = try replay(directory)
+    let replayResult = try replay(directory)
     #else
-    let rows: [CellReplay] = []
+    let replayResult: (census: [PackIndexCensus], rows: [CellReplay]) = ([], [])
     #endif
     let report = BundleEvidence(sourceCommit: source, scope: source == nil ? "staged-input" : "compiled-app-input",
                                 startupFileCount: V13OfflineAssets.rules.count + V15StartupOfflineGate.worldFiles.count,
-                                preflightMS: preflightMS, nativeCellReplay: rows)
+                                preflightMS: preflightMS, nativePackIndexCensus: replayResult.census,
+                                nativeCellReplay: replayResult.rows)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     print(String(decoding: try encoder.encode(report), as: UTF8.self))
