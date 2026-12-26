@@ -1,4 +1,5 @@
 import XCTest
+import Foundation
 import CoreGraphics
 
 // Exercises actual accessibility controls in NativeRC, not direct model calls.
@@ -244,12 +245,26 @@ final class NYCV10UITests:XCTestCase {
                 return pair.count==2 ? (String(pair[0]),String(pair[1])):nil
             })
         }
+        func keepCheckpoint(_ name:String,_ value:[String:String]){
+            do{
+                let data=try JSONSerialization.data(withJSONObject:value,options:[.sortedKeys])
+                let attachment=XCTAttachment(data:data,uniformTypeIdentifier:"public.json")
+                attachment.name=name
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }catch{
+                XCTFail("Cannot encode checkpoint witness "+name+": "+error.localizedDescription)
+            }
+        }
         func requireCheckpoint(room:String,after previousSession:String?=nil,restored:Bool=false,view:String?=nil){
             let predicate=NSPredicate{_,_ in
                 let value=fields()
+                guard let session=value["session"],!session.isEmpty,
+                      let epoch=value["epoch"].flatMap(UInt64.init),
+                      let frame=value["checkpointFrame"].flatMap(UInt64.init),frame>0 else{return false}
                 return value["proof"]=="1" && value["checkpoint"]=="1" && value["checkpointRoom"]==room &&
-                    value["proofEpoch"]==value["epoch"] && value["checkpointFrame"] != "none" &&
-                    (previousSession.map{value["session"] != $0} ?? true) &&
+                    value["proofEpoch"].flatMap(UInt64.init)==epoch &&
+                    (previousSession.map{session != $0} ?? true) &&
                     (!restored || value["restored"]=="1") &&
                     (view.map{value["checkpointView"]==$0} ?? true) &&
                     value["checkpointX"].flatMap(Double.init)?.isFinite==true &&
@@ -286,6 +301,7 @@ final class NYCV10UITests:XCTestCase {
         },object:nil)],timeout:12),.completed)
         requireCheckpoint(room:"outdoor",view:"1P")
         let exterior=fields()
+        keepCheckpoint("Pavilion 1 exterior readback",exterior)
         func requireAnchor(_ value:[String:String],_ label:String){
             guard let x=exterior["checkpointX"].flatMap(Double.init),
                   let z=exterior["checkpointZ"].flatMap(Double.init),
@@ -311,8 +327,10 @@ final class NYCV10UITests:XCTestCase {
         XCTAssertTrue(pavilionMap.exists)
         // Wait for an actual indoor disk readback, not a previous outdoor save.
         requireCheckpoint(room:"0",view:"1P")
-        requireAnchor(fields(),"Entered pavilion")
-        guard let previousSession=fields()["session"] else{XCTFail("Missing indoor owner identity");return}
+        let entered=fields()
+        keepCheckpoint("Pavilion 2 interior readback",entered)
+        requireAnchor(entered,"Entered pavilion")
+        guard let previousSession=entered["session"] else{XCTFail("Missing indoor owner identity");return}
         let settings=app.buttons["nyc.settings"]
         XCTAssertTrue(settings.isHittable);settings.tap()
         let resume=app.buttons["nyc.settings.resumeObserver"]
@@ -323,7 +341,9 @@ final class NYCV10UITests:XCTestCase {
         // The old owner must retire; the new owner must restore native motion
         // and the indoor state, then produce a new qualified GPU+disk receipt.
         requireCheckpoint(room:"0",after:previousSession,restored:true,view:"1P")
-        requireAnchor(fields(),"Restored pavilion")
+        let restored=fields()
+        keepCheckpoint("Pavilion 3 new owner interior readback",restored)
+        requireAnchor(restored,"Restored pavilion")
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:indoor,object:nil)],timeout:20),.completed,"Restored indoor GPU receipt did not publish")
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate{_,_ in
             !wheel.exists
@@ -337,11 +357,10 @@ final class NYCV10UITests:XCTestCase {
         XCTAssertFalse(pavilionMap.exists)
         XCTAssertTrue(app.buttons["nyc.map.minimap"].exists)
         requireCheckpoint(room:"outdoor",view:"1P")
-        requireAnchor(fields(),"Returned outdoors")
+        let returnedCheckpoint=fields()
+        keepCheckpoint("Pavilion 4 returned exterior readback",returnedCheckpoint)
+        requireAnchor(returnedCheckpoint,"Returned outdoors")
         XCTAssertEqual(camera.value as? String,"1P")
-        let attachment=XCTAttachment(string:"before="+String(describing:exterior)+"\nreturn="+evidence.label)
-        attachment.name="Pavilion entry, readback, new-owner indoor restore and outdoor readback"
-        attachment.lifetime = .keepAlways;add(attachment)
     }
     func testHUDMapRoundTripAndModeRequest(){
         exerciseHUD(candidate:false)

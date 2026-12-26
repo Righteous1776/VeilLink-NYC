@@ -761,3 +761,9 @@ Owner explicitly requires retaining prior validated optimization and avoiding re
 - Intake exact `95dfbb9b4e5e656ca546f03bf34cb0d0a637c7e5`. R114 shared mobility 51964790051 passed at inspection. Native 51964790116 was running.
 - Startup stages now record app physical footprint, app memory headroom and Metal allocations as separate byte fields. The serial core compiler records begin plus end/error/discarded for each named descriptor and the shadow/HDR constructor groups, with elapsed milliseconds and begin/end memory samples. The begin snapshot enters the existing asynchronous Blackbox archive path before the Metal call. The same Mach footprint reader serves device recording.
 - Local Swift 6.2.4 Preview syntax and whitespace checks passed. Apple SDK execution, compiler-service peak memory, and cache identity/validation/fallback remain open. Strict 8/20. No dedicated CI wait.
+
+### R116 — I4 retain individual pavilion checkpoint witnesses (2026-12-26)
+
+- Intake exact `0a11995ffab498ca527f9d032963f9748d7b0db3`. R110 world-interaction 51963444407 scene producer passed, simulator job still running at inspection. R115 world-interaction 51965066503 queued.
+- The existing pavilion simulator case now requires a real session, numeric presentation epoch and positive readback frame before crediting checkpoints. After each successful checkpoint it immediately attaches the actual lifecycle evidence as JSON for exterior, entry, new-owner restore and return. Earlier successful checkpoints remain available for inspection if a later assertion stops the test.
+- Local Swift 6.2.4 UI test syntax and diff checks passed. Apple simulator replay remains pending. Strict 8/20, no dedicated CI wait.
