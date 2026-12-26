@@ -12,7 +12,7 @@ from v15_bridge_source_topology import (
     retain_union, segment_cuts, line_inside_length, merge_parts, edge_from, Graph,
     node_key, level, qualified_bridge_edges, route_candidates, route_projections,
     nearest_route, height_intervals, associate_heights, collect_terminals,
-    compile_one, project, digest_json, exact_profile_pieces, verify_profile_pieces,
+    compile_one, project, digest_json, exact_profile_pieces, verify_profile_pieces, mobility_class,
 )
 
 
@@ -74,6 +74,7 @@ class Geometry(unittest.TestCase):
         i,p=select_footprint([structure()],'brooklyn');self.assertEqual(i,'row-bridge')
         self.assertAlmostEqual(station_bounds(F,p)[1],100.,places=6)
         with self.assertRaises(ValueError):select_footprint([structure(),structure('row-2')],'brooklyn')
+        self.assertEqual(select_footprint([structure(),structure('row-2')],'brooklyn',expected_id='row-2')[0],'row-2')
     def test_multipart_no_guess(self):
         self.assertEqual(merge_parts([[(0,0),(1,0)],[(1,0),(2,0)]]),[(0,0),(1,0),(2,0)])
         self.assertIsNone(merge_parts([[(0,0),(1,0)],[(2,0),(1,0)]]))
@@ -122,6 +123,16 @@ class Topology(unittest.TestCase):
         g=Graph([a,b]);r=route_candidates(g,F,{1,2});self.assertEqual(len(r),2)
         self.assertEqual(nearest_route((50,0),r,g)[1],'multiple-horizontal-routes')
         only=route_candidates(g,F,{1});self.assertEqual(nearest_route((50,0),only,g)[1],'competing-bridge-edge')
+    def test_named_source_road_type_transition_keeps_real_bridge_alignment(self):
+        a=edge(1,(1,0),(50,0));b=edge(2,(50,0),(99,0),typ=1);c=edge(3,(99,0),(120,0),typ=1)
+        g=Graph([a,b,c]);ids=qualified_bridge_edges([a,b,c]);self.assertEqual(ids,{1,2})
+        self.assertEqual(route_candidates(g,F,ids)[0]['pathEdgeIDs'],[1,2])
+        self.assertEqual(b.road_type,1)
+    def test_source_vehicle_and_nonvehicular_routes_are_separate(self):
+        a=edge(1,(0,0),(50,0));b=edge(2,(50,0),(100,0),trafdir='NV',width='0');g=Graph([a,b])
+        self.assertEqual(mobility_class(a),'vehicle');self.assertEqual(mobility_class(b),'nonvehicular')
+        rs=route_candidates(g,F,{1},'vehicle')+route_candidates(g,F,{2},'nonvehicular')
+        self.assertEqual([r['pathEdgeIDs'] for r in rs],[[1],[2]])
     def test_missing_width_does_not_imply_lane(self):
         e=edge(1,(0,0),(100,0),width='0');g=Graph([e]);r=route_candidates(g,F,{1})
         self.assertEqual(nearest_route((50,0),r,g)[1],'no-width-qualified-route')
@@ -186,6 +197,13 @@ class Replay(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'rows disagree'):retain_union(Path('.'),specs)
         with patch('v15_bridge_source_topology.verify_query',side_effect=[([r],receipt),([r],dict(receipt,sourceRevision=2))]):
             with self.assertRaisesRegex(ValueError,'revision changed'):retain_union(Path('.'),specs)
+    def test_additional_same_named_structure_retained_and_outside_window_held(self):
+        shape=geometry(structure()['the_geom'],'polygon');frame=dict(landing=F,shape=shape,structureID='row-bridge',bounds=(0,100,-10,10),authoredLength=100,width=20,strips=[(-10,110,-20,20)],ends={})
+        inside=structure('row-2',rings=[rect(40,-1,60,1)])
+        rows={('brooklyn','structure'):[structure(),inside],('brooklyn','center'):[center(1,(1,0),(99,0))]}
+        r=compile_one('brooklyn',frame,rows);self.assertTrue(r['additionalNamedStructures'][0]['fullyWithinPrimaryQuery'])
+        rows['brooklyn','structure']=[structure(),structure('row-2',rings=[rect(120,-1,130,1)])]
+        with self.assertRaisesRegex(ValueError,'outside retained query'):compile_one('brooklyn',frame,rows)
     def test_full_fixture_compile_preserves_edges_and_has_no_admission(self):
         shape=geometry(structure()['the_geom'],'polygon');frame=dict(landing=F,shape=shape,structureID='row-bridge',bounds=(0,100,-10,10),authoredLength=100,width=20,strips=[],ends={})
         rows={('brooklyn','structure'):[structure()],('brooklyn','center'):[center(1,(1,0),(99,0))],

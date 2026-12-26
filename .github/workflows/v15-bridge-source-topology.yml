@@ -9,6 +9,11 @@ on:
       - 'Tools/WorldCompiler/test_v15_bridge_civic_source.py'
       - '.github/workflows/v15-bridge-source-topology.yml'
   workflow_dispatch:
+    inputs:
+      fresh_source:
+        description: Acquire new official source windows instead of exact R98 replay
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -50,7 +55,27 @@ jobs:
           python3 Tools/WorldCompiler/test_v15_bridge_source_topology.py --bridge-root Build/R96BridgeHost/V15BridgeRepairCapture --fit Build/R97Fit/fit-plan.json --retained-root Build/R97CivicRecovered/Source --retained-report Build/R97CivicRecovered/civic-report.json
           mkdir -p Build/R98
           python3 Tools/WorldCompiler/v15_bridge_source_topology.py Build/R96BridgeHost/V15BridgeRepairCapture Build/R97Fit/fit-plan.json Build/R97CivicRecovered/Source Build/R97CivicRecovered/civic-report.json Build/R98/Source Build/R98/query-plan.json --plan-only
-      - name: Acquire complete named civic bridge corridor and compile source topology
+      - name: Recover complete R98 raw artifact without additional queries
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.fresh_source }}
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 17884687373
+          run-id: 51878529351
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: Build/R98Retained
+      - name: Replay retained fifty-query source and compile topology
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.fresh_source }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '0629aebf3d74ddfca39dfd7b43eb204f9de0a8600b71d0c3c2fafb9b8477b419  Build/R98Retained/query-plan.json' | sha256sum -c -
+          cmp Build/R98/query-plan.json Build/R98Retained/query-plan.json
+          python3 Tools/WorldCompiler/v15_bridge_source_topology.py Build/R96BridgeHost/V15BridgeRepairCapture Build/R97Fit/fit-plan.json Build/R97CivicRecovered/Source Build/R97CivicRecovered/civic-report.json Build/R98Retained/Source Build/R98/topology-report.json
+          python3 Tools/WorldCompiler/v15_bridge_source_topology.py Build/R96BridgeHost/V15BridgeRepairCapture Build/R97Fit/fit-plan.json Build/R97CivicRecovered/Source Build/R97CivicRecovered/civic-report.json Build/R98Retained/Source Build/R98/topology-replay.json
+          cmp Build/R98/topology-report.json Build/R98/topology-replay.json
+      - name: Explicit fresh source acquisition and topology replay
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.fresh_source }}
         shell: bash
         run: |
           set -euo pipefail

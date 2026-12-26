@@ -86,8 +86,10 @@ def rectangle(landing, s0, s1, l0, l1):
     return [landing.world(s,l) for s,l in ((s0,l0),(s1,l0),(s1,l1),(s0,l1),(s0,l0))]
 
 
-def select_footprint(rows, name):
+def select_footprint(rows, name, expected_id=None):
     target = [r for r in rows if integer(r['feat_code']) == 2300 and named_bridge(r.get('name'),name)]
+    if expected_id is not None:
+        target=[r for r in target if row_id(r,SRC['structure'])==expected_id]
     need(len(target) == 1, 'named structure identity not unique')
     r=target[0]
     return row_id(r,SRC['structure']), geometry(r['the_geom'],'polygon')
@@ -246,7 +248,7 @@ def merge_parts(parts):
 
 def source_name(row):
     s=str(row.get('full_street_name') or row.get('street_name') or '')
-    s=re.sub(r'\bBRG\b|\bBR\b','BRIDGE',s,flags=re.I)
+    s=re.sub(r'\bBRDG\b|\bBRG\b|\bBR\b','BRIDGE',s,flags=re.I)
     return s
 
 
@@ -295,9 +297,13 @@ def edge_from(row,name,shape):
     if row.get('streetwidth') is not None:
         w=valid_number(row['streetwidth'])
         if 0<w<=300:width=w
-    inside=line_inside_length(line,shape) if typ in (3,9) else 0.
+    named=named_identity(row,name)
+    # Real CSCL bridge alignments can change roadway classification to
+    # street/highway on the approach. Include exact named inside-footprint
+    # portions without relabelling their source road type.
+    inside=line_inside_length(line,shape) if typ in (3,9) or (named and typ in (1,2)) else 0.
     return Edge(ident,physical,source_name(row),typ,str(row.get('trafdir') or ''),str(row.get('nonped') or ''),
-                width,(a,b),(na,nb),tuple(line),length,inside,named_identity(row,name)),None
+                width,(a,b),(na,nb),tuple(line),length,inside,named),None
 
 
 class Graph:
@@ -378,14 +384,22 @@ def project(point,line):
     return best
 
 
+def mobility_class(edge):
+    # Source NV means nonvehicular, not automatic pedestrian permission.
+    # Keep separate topology even when source endpoint levels coincide.
+    if edge.direction=='NV' or edge.road_type in (5,6,7):return 'nonvehicular'
+    if edge.direction in ('FT','TF','TW'):return 'vehicle'
+    return 'unknown'
+
+
 def qualified_bridge_edges(edges):
     # Named official bridge/ramp, or high geometric interior coverage on a
     # bridge-classified edge. The second category is kept separate as weaker
     # evidence; an unrelated unnamed road crossing cannot enter by XY alone.
-    return {e.id for e in edges if e.road_type in (3,9) and e.named and e.inside>=.5*e.length}
+    return {e.id for e in edges if e.road_type in (1,2,3,9) and e.named and e.inside>=.5*e.length}
 
 
-def route_candidates(graph,landing,allowed):
+def route_candidates(graph,landing,allowed,mode='geometric'):
     out=[]
     for ids,nodes in graph.components(allowed):
         nodes.sort(key=lambda n:(landing.local(*graph.pos[n])[0],n))
@@ -396,7 +410,7 @@ def route_candidates(graph,landing,allowed):
         path,length=route;spans,l=graph.path_points(path)
         need(abs(length-l)<1e-6,'path length replay')
         lateral=[landing.local(*p)[1] for span in spans for p in span['points']]
-        out.append(dict(id=f'route-{min(ids)}',sourceEdgeIDs=ids,pathEdgeIDs=[i for i,_ in path],
+        out.append(dict(id=f'route-{min(ids)}',mode=mode,sourceEdgeIDs=ids,pathEdgeIDs=[i for i,_ in path],
                         startNode=start,endNode=end,sourceStationRange=[lo,hi],sourceLateralRange=[min(lateral),max(lateral)],
                         lengthMeters=l,spans=spans,branchesNotInPath=sorted(set(ids)-{i for i,_ in path}),
                         status='source-horizontal-level-topology-only'))
@@ -429,7 +443,7 @@ def nearest_route(point,routes,graph):
     # unnamed overlapping edges) cannot silently be assigned to one route.
     chosen=next(r for r in routes if r['id']==best[1]);chosen_ids=set(chosen['pathEdgeIDs'])
     for edge in graph.edges.values():
-        if edge.id in chosen_ids or edge.road_type not in (3,9) or edge.inside<.5*edge.length:continue
+        if edge.id in chosen_ids or not (edge.road_type in (3,9) or (edge.named and edge.road_type in (1,2))) or edge.inside<.5*edge.length:continue
         d,_,_=project(point,edge.points)
         width=edge.width_ft*FT/2 if edge.width_ft else 12.
         if d<=width and d<=best[0]+XY_AMBIGUITY_METERS:return None,'competing-bridge-edge'
@@ -589,7 +603,7 @@ def collect_terminals(graph,route,allowed,roads,walks,buildings,spot,structures)
     other_struct=[(row_id(r,SRC['structure']),geometry(r['the_geom'],'polygon')) for r in structures]
     spot_rows=[(row_id(r,SRC['spot']),geometry(r['the_geom'],'point'),valid_number(r['elevation'])*FT) for r in spot if integer(r['sub_code'])==300000]
     out={}
-    allowed={i for i in allowed if graph.edges[i].road_type in (1,2,3,5,6,7,8,9,10,13)}
+    allowed={i for i in allowed if graph.edges[i].road_type in (1,2,3,5,6,7,8,9,10,13) and (route.get('mode','geometric')=='geometric' or mobility_class(graph.edges[i])==route['mode'])}
     for side,key in [('start','startNode'),('end','endNode')]:
         start=route[key];todo=[(0.,start)];cost={start:0.};results=[];visited=0
         while todo:
@@ -632,8 +646,20 @@ def compile_one(name,frame,source):
     # The source row from the original narrow window must still match the
     # expanded source. If the polygon changed, reacquire and construct a new
     # query plan rather than silently mixing revisions/footprints.
-    new_sid,new_shape=select_footprint(structure,name)
+    new_sid,new_shape=select_footprint(structure,name,expected_id=sid)
     need(new_sid==sid and new_shape==shape,'named structure changed since R97')
+    # Additional same-name structures are *distinct* source rows, not an
+    # excuse to union levels. Record their coverage against the actual query
+    # envelope and retain them in overlap exclusion. No fresh acquisition is
+    # needed for a wholly covered auxiliary footprint.
+    additional=[]
+    for row in structure:
+        ident=row_id(row,SRC['structure'])
+        if ident==sid or integer(row['feat_code'])!=2300 or not named_bridge(row.get('name'),name):continue
+        bounds=station_bounds(l,geometry(row['the_geom'],'polygon')); strips=frame['strips']
+        covered=bool(strips and strips[0][0]<=bounds[0] and strips[-1][1]>=bounds[1] and all(a[2]<=bounds[2] and a[3]>=bounds[3] for a in strips))
+        additional.append(dict(structureID=ident,bounds=bounds,fullyWithinPrimaryQuery=covered,admission='separate-overlap-blocker'))
+    need(all(r['fullyWithinPrimaryQuery'] for r in additional),'additional named structure extends outside retained query')
     input_rows=source.get((name,'center'),[])
     edges=[];rejected=[]
     for row in sorted(input_rows,key=lambda r:integer(r['objectid'])):
@@ -642,14 +668,18 @@ def compile_one(name,frame,source):
         else:edges.append(e)
     graph=Graph(edges)
     allowed=qualified_bridge_edges(edges)
-    routes=route_candidates(graph,l,allowed)
+    routes=[]
+    for mode in ('vehicle','nonvehicular'):
+        mode_ids={i for i in allowed if mobility_class(graph.edges[i])==mode}
+        routes.extend(route_candidates(graph,l,mode_ids,mode))
+    routes.sort(key=lambda r:(r['mode'],-r['lengthMeters'],r['id']))
     assigned,height_reject,blocked=associate_heights(source.get((name,'deck'),[]),structure,shape,sid,routes,graph)
     road=source.get((name,'roads'),[]);walk=source.get((name,'walks'),[])
     buildings=source.get((name,'buildings'),[]);spot=source.get((name,'spot'),[])
     for route in routes:
         route['heightProfile']=height_intervals(assigned.get(route['id'],[]),route,blocked.get(route['id'],[]))
         route['terminalConnections']=collect_terminals(graph,route,set(graph.edges),road,walk,buildings,spot,structure)
-    return dict(structureID=sid,fullSourceBoundsStationLateral=frame['bounds'],authoredLength=frame['authoredLength'],
+    return dict(structureID=sid,additionalNamedStructures=additional,fullSourceBoundsStationLateral=frame['bounds'],authoredLength=frame['authoredLength'],
                 authoredWidth=frame['width'],queryStrips=frame['strips'],terminalWindows=frame['ends'],
                 sourceEdgeCount=len(input_rows),graphEdgeCount=len(edges),graphNodeCount=len(graph.pos),
                 rejectedEdges=rejected,graphEdges=[e.json() for e in edges],
