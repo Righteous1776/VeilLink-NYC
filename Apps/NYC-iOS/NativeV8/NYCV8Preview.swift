@@ -10,6 +10,16 @@ import UniformTypeIdentifiers
 import GameController
 import CoreHaptics
 
+private func processFootprint()->UInt64?{
+    var info=task_vm_info_data_t()
+    let capacity=MemoryLayout<task_vm_info_data_t>.size/MemoryLayout<integer_t>.size
+    var count=mach_msg_type_number_t(capacity)
+    let result=withUnsafeMutablePointer(to:&info){pointer in
+        pointer.withMemoryRebound(to:integer_t.self,capacity:capacity){task_info(mach_task_self_,task_flavor_t(TASK_VM_INFO),$0,&count)}
+    }
+    return result==KERN_SUCCESS && count>=mach_msg_type_number_t(capacity) ? UInt64(info.phys_footprint):nil
+}
+
 // Native 3D preview: original Manhattan massing, flat geographic road strips.
 final class NYCV8PreviewModel: ObservableObject {
     @Published var status = "Initializing native Metal"
@@ -314,15 +324,6 @@ final class NYCV8PreviewModel: ObservableObject {
             UIDevice.current.isBatteryMonitoringEnabled=previousBatteryMonitoring
             self.previousBatteryMonitoring=nil
         }
-    }
-    private func processFootprint()->UInt64?{
-        var info=task_vm_info_data_t()
-        let capacity=MemoryLayout<task_vm_info_data_t>.size/MemoryLayout<integer_t>.size
-        var count=mach_msg_type_number_t(capacity)
-        let result=withUnsafeMutablePointer(to:&info){pointer in
-            pointer.withMemoryRebound(to:integer_t.self,capacity:capacity){task_info(mach_task_self_,task_flavor_t(TASK_VM_INFO),$0,&count)}
-        }
-        return result==KERN_SUCCESS && count>=mach_msg_type_number_t(capacity) ? UInt64(info.phys_footprint):nil
     }
     func sampleDeviceRecording(active:Bool){
         guard journal.deviceTrace.isRecording else{if deviceRecording{stopDeviceRecording()};return}
@@ -4081,8 +4082,15 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         guard let publish=startupPublication.take(state) else{return}
         publish()
     }
+    private static func startupMemoryEvidence(device:MTLDevice)->String{
+        let footprint=processFootprint().map{String($0)} ?? "unavailable"
+        let available=os_proc_available_memory()
+        let headroom=available>0 ? String(available):"unavailable"
+        return "appFootprintBytes=\(footprint) appHeadroomBytes=\(headroom) metalAllocatedBytes=\(device.currentAllocatedSize)"
+    }
     private static func compileCore(device:MTLDevice,library:MTLLibrary,
-        depthFormat:MTLPixelFormat,output:MTLPixelFormat,ticket:V15StartupWorkTicket)throws->CorePipelines{
+        depthFormat:MTLPixelFormat,output:MTLPixelFormat,ticket:V15StartupWorkTicket,
+        journal:V8RuntimeJournal)throws->CorePipelines{
         try ticket.check()
         func function(_ name:String)throws->MTLFunction{
             guard let f=library.makeFunction(name:name) else{throw V8PackError.invalid("Missing shader "+name)}
@@ -4093,33 +4101,49 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         desc.depthAttachmentPixelFormat=depthFormat
         // Preserve descriptor mutations, blend factors, formats and ordering
         // from the prior synchronous configuration. One compilation at a time.
-        func compile()throws->MTLRenderPipelineState{
+        func compile<T>(_ label:String,_ build:()throws->T)throws->T{
             try ticket.check()
-            let pipeline=try device.makeRenderPipelineState(descriptor:desc)
+            let start=ProcessInfo.processInfo.systemUptime
+            func record(_ state:String,_ elapsed:String=""){
+                journal.record("v15PSOCompile","\(state) \(label)"+elapsed+" "+startupMemoryEvidence(device:device))
+            }
+            record("begin")
+            V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
+            var outcome="error"
+            defer{
+                let ms=Int(max(0,ProcessInfo.processInfo.systemUptime-start)*1000)
+                record(outcome," elapsedMS=\(ms)")
+            }
+            let value=try build()
+            outcome="discarded"
             try ticket.check()
-            return pipeline
+            outcome="end"
+            return value
+        }
+        func renderPipeline(_ label:String)throws->MTLRenderPipelineState{
+            try compile(label){try device.makeRenderPipelineState(descriptor:desc)}
         }
         desc.vertexFunction=try function("nycV8Vertex");desc.fragmentFunction=try function("nycV8Fragment")
-        let pipeline=try compile()
+        let pipeline=try renderPipeline("scene")
         desc.vertexFunction=try function("nycV8MassVertex");desc.fragmentFunction=try function("nycV8MassFragment")
-        let geo=try compile()
+        let geo=try renderPipeline("massing")
         let staticVS=try function("nycV8StaticVertex"),staticFS=try function("nycV8StaticFragment")
         desc.vertexFunction=staticVS;desc.fragmentFunction=staticFS
-        let staticMesh=try compile()
+        let staticMesh=try renderPipeline("static")
         desc.fragmentFunction=try function("nycV13InteriorFragment")
-        let interior=try compile()
+        let interior=try renderPipeline("interior")
         var environmentInterior:MTLRenderPipelineState?,environmentGlass:MTLRenderPipelineState?
         var environmentGlassDepth:MTLDepthStencilState?
         if let vs=library.makeFunction(name:"nycV14EnvironmentInteriorVertex"),
            let fs=library.makeFunction(name:"nycV14EnvironmentInteriorFragment"){
             desc.vertexFunction=vs;desc.fragmentFunction=fs
-            environmentInterior=try? compile()
+            environmentInterior=try? renderPipeline("environmentInterior")
             try ticket.check()
             if let attachment=desc.colorAttachments[0]{
                 attachment.isBlendingEnabled=true
                 attachment.sourceRGBBlendFactor = .sourceAlpha;attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
                 attachment.sourceAlphaBlendFactor = .one;attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-                environmentGlass=try? compile()
+                environmentGlass=try? renderPipeline("environmentGlass")
                 attachment.isBlendingEnabled=false
             }
             let gd=MTLDepthStencilDescriptor();gd.depthCompareFunction = .less;gd.isDepthWriteEnabled=false
@@ -4127,18 +4151,15 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         }
         desc.fragmentFunction=staticFS
         desc.vertexFunction=try function("nycV11AttributeVertex")
-        let attribute=try compile()
+        let attribute=try renderPipeline("attribute")
         desc.vertexFunction=try function("nycV11MaterialVertex");desc.fragmentFunction=try function("nycV11MaterialFragment")
-        let material=try compile()
+        let material=try renderPipeline("material")
         desc.vertexFunction=staticVS;desc.fragmentFunction=try function("nycV11HarborFragment")
-        let harbor=try compile()
+        let harbor=try renderPipeline("harbor")
         desc.vertexFunction=try function("nycV9SkyVertex");desc.fragmentFunction=try function("nycV9SkyFragment")
-        let sky=try compile()
-        try ticket.check()
-        let shadows=try V9ShadowRenderer(device:device,library:library)
-        try ticket.check()
-        let hdr=try V9HDRRenderer(device:device,library:library,output:output)
-        try ticket.check()
+        let sky=try renderPipeline("sky")
+        let shadows=try compile("shadowSuite"){try V9ShadowRenderer(device:device,library:library)}
+        let hdr=try compile("hdrSuite"){try V9HDRRenderer(device:device,library:library,output:output)}
         let sd=MTLDepthStencilDescriptor();sd.depthCompareFunction = .always;sd.isDepthWriteEnabled=false
         let dd=MTLDepthStencilDescriptor();dd.depthCompareFunction = .less;dd.isDepthWriteEnabled=true
         guard let depth=device.makeDepthStencilState(descriptor:dd),
@@ -4197,18 +4218,18 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         Self.pipelineCompiler.async{ [weak self,weak view] in
             let result:Result<PreparedStartup,Error> = autoreleasepool{
                 Result{
-                    // Stage records precede first render proof. Headroom
-                    // is this app's available memory, not compiler RSS.
+                    // These samples cover the app and its Metal device.
+                    // Compiler-service memory requires a separate process trace.
                     func stage<T>(_ name:String,_ work:()throws->T)throws->T{
                         try ticket.check()
                         let start=ProcessInfo.processInfo.systemUptime
-                        journal.record("v15StartupStage","begin \(name) headroom=\(os_proc_available_memory()) metal=\(device.currentAllocatedSize)")
+                        journal.record("v15StartupStage","begin \(name) \(Self.startupMemoryEvidence(device:device))")
                         V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
                         do{
                             let value=try autoreleasepool{try work()}
                             try ticket.check()
                             let ms=Int(max(0,ProcessInfo.processInfo.systemUptime-start)*1000)
-                            journal.record("v15StartupStage","end \(name) elapsedMS=\(ms) headroom=\(os_proc_available_memory()) metal=\(device.currentAllocatedSize)")
+                            journal.record("v15StartupStage","end \(name) elapsedMS=\(ms) \(Self.startupMemoryEvidence(device:device))")
                             V12DiagnosticArchive.shared.submit(journal.diagnosticSnapshot())
                             return value
                         }catch{
@@ -4222,7 +4243,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                             throw V8PackError.invalid(issue)
                         }
                     }
-                    let core=try stage("core"){try Self.compileCore(device:device,library:library,depthFormat:depthFormat,output:output,ticket:ticket)}
+                    let core=try stage("core"){try Self.compileCore(device:device,library:library,depthFormat:depthFormat,output:output,ticket:ticket,journal:journal)}
                     let environment=try stage("landUse"){try V11UrbanEnvironment(device:device,directory:directory)}
                     let materials=try stage("streetMaterialFallback"){try V14StreetMaterials(device:device,directory:directory)}
                     let artwork=try stage("sourceArtwork"){try V13SourceArtwork(device:device,directory:directory)}
