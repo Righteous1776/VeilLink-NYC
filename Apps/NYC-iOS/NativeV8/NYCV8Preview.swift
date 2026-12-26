@@ -2492,11 +2492,12 @@ private struct NYCV8SessionScreen: View {
                 HStack {
                     VStack(alignment:.leading,spacing:2){
                         Text(tr("NYC SETTINGS")).font(.system(size:16,weight:.bold))
+                            .lineLimit(1).minimumScaleFactor(0.65)
                             .accessibilityAddTraits(.isHeader).accessibilityIdentifier("nyc.settings.title")
                         Text(V12RuntimeComposition.candidateEnabled ? "V14 CANDIDATE":"LEGACY").font(.caption2).foregroundColor(.secondary)
                     }
                     Spacer(minLength:4)
-                    settingsLanguageButtons
+                    settingsLanguageButtons.layoutPriority(2)
                     Button{settingsOpen=false}label:{Image(systemName:"xmark").frame(width:44,height:44)}
                         .accessibilityLabel(tr("Close settings")).accessibilityIdentifier("nyc.settings.close")
                 }
@@ -3045,7 +3046,11 @@ private struct NYCV8SessionScreen: View {
         let leftHeld=held.contains(.left)
         let hold=rideHold.poll(held:leftHeld,now:now,eligible:holdEligible)
         if !controllerModeActive{
-            if controllerWakeArmed && (!edges.isEmpty || !input.analogNeutral || leftHeld){enterControllerMode()}
+            // A stick drifting while the touch settings panel is open must not
+            // replace its accessibility tree mid-tap. A deliberate button
+            // edge still permits using the controller settings immediately.
+            let deliberateWake = !edges.isEmpty || (!settingsOpen && (!input.analogNeutral || leftHeld))
+            if controllerWakeArmed && deliberateWake{enterControllerMode()}
             else{stopControllerMotion();return}
         }
         if rideWheel.open && !wheelController{return}

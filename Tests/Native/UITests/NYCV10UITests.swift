@@ -51,6 +51,11 @@ final class NYCV10UITests:XCTestCase {
         XCTAssertTrue(chinese.waitForExistence(timeout:8) && chinese.isHittable,app.debugDescription)
         XCTAssertGreaterThanOrEqual(chinese.frame.height,44)
         XCTAssertGreaterThanOrEqual(english.frame.height,44)
+        XCTAssertGreaterThanOrEqual(chinese.frame.width,44)
+        XCTAssertGreaterThanOrEqual(english.frame.width,44)
+        XCTAssertFalse(chinese.frame.intersects(english.frame))
+        XCTAssertFalse(chinese.frame.intersects(app.buttons["nyc.settings.close"].frame))
+        XCTAssertFalse(english.frame.intersects(app.buttons["nyc.settings.close"].frame))
         chinese.tap()
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"label CONTAINS %@","设置"),object:title)],timeout:8),.completed,app.debugDescription)
         // Verify real persistent language/audio controls, not a mock screen.

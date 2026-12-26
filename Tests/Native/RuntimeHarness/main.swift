@@ -882,6 +882,25 @@ precondition(autoPolicy.preferred(mode:"helicopter",wanted:1,firstPerson:false,p
 precondition(!V14AuthoredVehiclePolicy.inspect(candidate:false,args:["--nyc-v14-dynamic-vehicles"],directory:policyRoot).dynamic)
 precondition(!V14AuthoredVehiclePolicy.inspect(candidate:true,args:["--nyc-v14-disable-authored-vehicles","--nyc-v14-dynamic-vehicles"],directory:policyRoot).dynamic)
 precondition(!V14AuthoredVehiclePolicy.inspect(candidate:true,args:["--nyc-v14-sedan-pilot"],directory:policyRoot).dynamic)
+// A coarse-only pack activates the dynamic player path and stays visible
+// at both exterior distances; cabin and critical-pressure gates are unchanged.
+let coarseRoot=policyRoot.appendingPathComponent("coarse-only")
+let (coarseFolder,coarseID)=V14AuthoredVehiclePolicy.root("motorcycle",lod:2)
+let coarseGeometry=coarseRoot.appendingPathComponent(coarseFolder+"/geometry/"+coarseID)
+try FileManager.default.createDirectory(at:coarseGeometry,withIntermediateDirectories:true)
+for ext in ["json","meshbin"]{try Data([1]).write(to:coarseGeometry.appendingPathComponent("lod2."+ext))}
+let coarse=V14AuthoredVehiclePolicy.inspect(candidate:true,args:[],directory:coarseRoot)
+precondition(coarse.dynamic && coarse.automatic && coarse.lod)
+for wanted in [1,2]{
+    for pressure in [UInt32(0),UInt32(1)]{
+        precondition(coarse.preferred(mode:"motorcycle",wanted:wanted,firstPerson:false,pressure:pressure)==2)
+        precondition(coarse.preferred(mode:"motorcycle",wanted:wanted,firstPerson:true,pressure:pressure)==nil)
+    }
+    precondition(coarse.preferred(mode:"motorcycle",wanted:wanted,firstPerson:false,pressure:2)==nil)
+    precondition(coarse.preferred(mode:"sedan",wanted:wanted,firstPerson:false,pressure:0)==nil)
+}
+precondition(autoPolicy.preferred(mode:"sedan",wanted:1,firstPerson:false,pressure:0)==1)
+precondition(!V14AuthoredVehiclePolicy.inspect(candidate:true,args:["--nyc-v14-disable-authored-vehicles"],directory:coarseRoot).dynamic)
 try FileManager.default.removeItem(at:policyRoot)
 print("V14_CANDIDATE_ASSET_DISCOVERY PASS")
 

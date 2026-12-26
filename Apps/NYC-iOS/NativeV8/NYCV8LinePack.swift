@@ -1132,7 +1132,15 @@ enum V15TerrainUploadGate {
 /// residency order and immutable pack revisions still define the source.
 enum V15BoroughResidentSource {
     static func select(_ chunks:[V8LineChunk])->[V8LineChunk]{
-        chunks.filter{!$0.vertices.isEmpty}
+        // Admission ranks change while moving even if the resident set is
+        // identical. Do not invalidate a worker reply merely because the
+        // same opaque borough instances were prioritized in a new order.
+        // Keep exact revision identity and duplicate verification intact.
+        chunks.filter{!$0.vertices.isEmpty}.sorted{a,b in
+            if a.id.x != b.id.x{return a.id.x<b.id.x}
+            if a.id.z != b.id.z{return a.id.z<b.id.z}
+            return a.revision<b.revision
+        }
     }
     struct Record:Equatable{
         let chunk:Int

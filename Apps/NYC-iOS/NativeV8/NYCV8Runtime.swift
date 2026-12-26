@@ -1770,7 +1770,7 @@ struct V14AuthoredVehiclePolicy {
         for (id,folder) in [("taxi","V14TrafficLOD2/yellow-taxi/geometry/yellow-taxi"),("bus","V14TrafficLOD2/city-bus/geometry/city-bus"),("suv","V14SUVLOD2/suv/geometry/suv")]{
             if exists(folder+"/lod2.json") && exists(folder+"/lod2.meshbin"){ready.insert(id+":2")}
         }
-        let hasPlayer=players.contains{ready.contains($0+":1")}
+        let hasPlayer=players.contains{ready.contains($0+":1") || ready.contains($0+":2")}
         let hasTraffic=["taxi:2","bus:2","suv:2","sedan:2"].contains{ready.contains($0)}
         return .init(available:ready,dynamic:explicit || (auto && hasPlayer),traffic:args.contains("--nyc-v14-traffic-pilot") || (auto && hasTraffic),automatic:auto,lod:args.contains("--nyc-v14-dynamic-lod") || auto)
     }
@@ -1782,7 +1782,11 @@ struct V14AuthoredVehiclePolicy {
             if available.contains(mode+":2"){return 2}
             if pressure==1{return nil}
         }
-        return available.contains(mode+":1") ? 1:nil
+        // At normal pressure a missing detailed exterior must not make the
+        // same family's verified coarse exterior disappear at close range.
+        // This does not admit coarse geometry to a cockpit or bypass verification.
+        if available.contains(mode+":1"){return 1}
+        return available.contains(mode+":2") ? 2:nil
     }
 }
 /// Reversible eviction policy for optional GPU resources. Render-owner

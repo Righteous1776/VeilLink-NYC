@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iostream>
 #include <memory>
+#include <limits>
 
 namespace {
 using World=std::unique_ptr<NYCWorld,decltype(&nyc_world_destroy)>;
@@ -68,6 +69,43 @@ void response(){
     assert(nyc_world_restore_motion(climb.get(),&bad,0)==NYC_DRIVE_COLLISION);
     std::cout<<"V15 fictional helicopter translation, yaw, ascent, cap and restore PASS\n";
 }
+// Fixed-tick game input replay: independent channels, release and invalid
+// samples must produce the same motion across equivalent frame partitions.
+void inputReplay(){
+    auto a=fixture(),b=fixture();
+    restore(a.get());restore(b.get());
+    for(int phase=0;phase<4;++phase){
+        const double turn=phase==0?.3:phase==1?-.3:0;
+        const double forward=phase==0?.5:phase==1?-.5:0;
+        const double lateral=phase==0?.4:phase==1?-.4:0;
+        const double lift=phase==0?.35:phase==1?-.35:0;
+        const auto before=nyc_world_stats(a.get());
+        for(int i=0;i<60;++i)
+            nyc_world_flight_controls(a.get(),turn,forward,lateral,lift,dt);
+        for(int i=0;i<30;++i)
+            nyc_world_flight_controls(b.get(),turn,forward,lateral,lift,dt*2);
+        const auto pa=nyc_world_stats(a.get()),pb=nyc_world_stats(b.get());
+        const auto fa=nyc_world_flight_stats(a.get()),fb=nyc_world_flight_stats(b.get());
+        assert(pa.tick==pb.tick&&fa.ready&&fb.ready);
+        near(pa.x,pb.x);near(pa.z,pb.z);
+        near(fa.heading,fb.heading);near(fa.altitude,fb.altitude);
+        near(fa.speed,fb.speed);near(fa.verticalSpeed,fb.verticalSpeed);
+        if(phase==0){assert(pa.x>before.x&&pa.z<before.z&&fa.heading>0&&fa.altitude>40);}
+        if(phase==3){near(fa.heading,0);near(fa.speed,0);near(fa.verticalSpeed,0);}
+    }
+    const auto invalid=std::numeric_limits<double>::quiet_NaN();
+    const auto inf=std::numeric_limits<double>::infinity();
+    nyc_world_flight_controls(a.get(),invalid,inf,-inf,invalid,dt);
+    nyc_world_flight_controls(b.get(),0,0,0,0,dt);
+    near(nyc_world_stats(a.get()).x,nyc_world_stats(b.get()).x);
+    near(nyc_world_stats(a.get()).z,nyc_world_stats(b.get()).z);
+    near(nyc_world_flight_stats(a.get()).heading,nyc_world_flight_stats(b.get()).heading);
+    near(nyc_world_flight_stats(a.get()).altitude,nyc_world_flight_stats(b.get()).altitude);
+    const auto tick=nyc_world_stats(a.get()).tick;
+    for(double elapsed:{invalid,inf,-dt,0.0})nyc_world_flight_controls(a.get(),1,1,1,1,elapsed);
+    assert(nyc_world_stats(a.get()).tick==tick);
+    std::cout<<"V15 helicopter fixed-step input replay and neutral/invalid channels PASS\n";
+}
 void collision(){
     const NYCAirObstacle wall{16,-20,3,.1f,0,10,80};
     auto w=fixture(&wall);
@@ -94,4 +132,4 @@ void collision(){
     std::cout<<"V15 fictional helicopter swept horizontal/vertical and missing-cell guards PASS\n";
 }
 }
-int main(){response();collision();}
+int main(){response();inputReplay();collision();}

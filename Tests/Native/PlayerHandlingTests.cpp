@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iostream>
 #include <memory>
+#include <limits>
 
 namespace {
 using World=std::unique_ptr<NYCWorld,decltype(&nyc_world_destroy)>;
@@ -79,6 +80,39 @@ void sedan(){
     assert(nyc_world_restore_motion(restored.get(),&bad,0)==NYC_DRIVE_COLLISION);
     std::cout<<"V15 sedan: faster straight-line game motion, steering response and checkpoint bounds PASS\n";
 }
+void controlReplay(){
+    auto a=fixture(),b=fixture();
+    nyc_world_reset_drive(a.get(),0);nyc_world_reset_drive(b.get(),0);
+    struct Command{double steer,gas,brake;uint32_t reverse;};
+    const std::array<Command,6> commands{{
+        {0,1,0,0},{.4,.5,0,0},{0,0,1,0},
+        {0,0,1,1},{-.4,.5,0,1},{0,0,1,1}
+    }};
+    for(size_t phase=0;phase<commands.size();++phase){
+        const auto c=commands[phase];
+        for(int i=0;i<120;++i)
+            nyc_world_drive_surface(a.get(),c.steer,c.gas,c.brake,c.reverse,0,dt);
+        for(int i=0;i<60;++i)
+            nyc_world_drive_surface(b.get(),c.steer,c.gas,c.brake,c.reverse,0,dt*2);
+        const auto pa=nyc_world_stats(a.get()),pb=nyc_world_stats(b.get());
+        const auto da=nyc_world_drive_stats(a.get()),db=nyc_world_drive_stats(b.get());
+        const auto va=nyc_world_drive_dynamics(a.get()),vb=nyc_world_drive_dynamics(b.get());
+        assert(pa.tick==pb.tick&&da.ready&&db.ready);
+        near(pa.x,pb.x);near(pa.z,pb.z);near(da.speed,db.speed);near(da.heading,db.heading);
+        near(va.steering,vb.steering);near(va.wheel,vb.wheel);
+        if(phase==0)assert(da.speed>0&&pa.z<16);
+        if(phase==1)assert(da.heading>0&&va.steering>0);
+        if(phase==3||phase==5)near(da.speed,0);
+        if(phase==4)assert(da.speed<0&&va.steering<0);
+    }
+    const auto invalid=std::numeric_limits<double>::quiet_NaN();
+    nyc_world_drive_surface(a.get(),invalid,invalid,invalid,0,invalid,dt);
+    nyc_world_drive_surface(b.get(),0,0,0,0,0,dt);
+    near(nyc_world_stats(a.get()).x,nyc_world_stats(b.get()).x);
+    near(nyc_world_stats(a.get()).z,nyc_world_stats(b.get()).z);
+    near(nyc_world_drive_stats(a.get()).speed,nyc_world_drive_stats(b.get()).speed);
+    std::cout<<"V15 sedan fixed-step forward/steer/brake/reverse and invalid input replay PASS\n";
+}
 void slopes(){
     auto up=fixture(.125,true),flat=fixture(0,true),down=fixture(-.125,true);
     for(auto*w:{up.get(),flat.get(),down.get()})nyc_world_reset_drive(w,0);
@@ -140,6 +174,7 @@ void blockedAtHigherSpeed(){
 int main(){
     calibration();
     sedan();
+    controlReplay();
     slopes();
     twoWheel();
     blockedAtHigherSpeed();

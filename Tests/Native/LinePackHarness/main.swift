@@ -371,10 +371,16 @@ do{
     let malformed=V8LineChunk(id:a.id,vertices:[.zero],revision:"malformed")
     precondition(V15BoroughResidentSource.assemble([malformed])==nil)
     let key=V15BoroughSourceKey(selected)
-    for _ in 0..<360{
-        // Same decoded residency even when the view direction changes.
-        precondition(V15BoroughSourceKey(V15BoroughResidentSource.select([a,empty,b]))==key)
+    for i in 0..<360{
+        // Camera motion and changed demand rank must not restart an
+        // identical source assembly; exact data and revisions still matter.
+        let incoming=i%2==0 ? [a,empty,b]:[b,empty,a]
+        let canonical=V15BoroughResidentSource.select(incoming)
+        precondition(V15BoroughSourceKey(canonical)==key)
+        precondition(V15BoroughResidentSource.assemble(canonical)==record(1,10)+record(2,20)+record(3,30))
     }
+    precondition(V15BoroughSourceKey(V15BoroughResidentSource.select([bad,a])) != key)
+    precondition(V15BoroughResidentSource.assemble(V15BoroughResidentSource.select([bad,a]))==nil)
     precondition(V15BoroughSourceKey(V15BoroughResidentSource.select([b])) != key)
 }
 print("V15 BOROUGH camera-independent residency, original record equality and invalidation PASS")
