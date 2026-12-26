@@ -1,0 +1,109 @@
+name: V15 measured bridge candidate and civic source (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_bridge_survey_fit.py'
+      - 'Tools/WorldCompiler/test_v15_bridge_survey_fit.py'
+      - 'Tools/WorldCompiler/v15_bridge_civic_source.py'
+      - 'Tools/WorldCompiler/test_v15_bridge_civic_source.py'
+      - 'Tools/WorldCompiler/bridge-survey-fit.mjs'
+      - 'Tools/WorldCompiler/capture-bridge-survey-fit.mjs'
+      - 'Tools/WorldCompiler/compile-bridge-survey-fit.mjs'
+      - 'Tests/Native/bridge-survey-fit.test.mjs'
+      - '.github/workflows/v15-bridge-survey-fit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  fit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 17814445630
+          run-id: 51698692254
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: Build/R96BridgeHost
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 17817356966
+          run-id: 51706866993
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: Build/R96SurveyHost
+      - name: Exact R95 geometry and R96 measured terrain regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 Tools/WorldCompiler/test_v15_bridge_survey_fit.py --bridge-root Build/R96BridgeHost/V15BridgeRepairCapture --survey-root Build/R96SurveyHost
+          python3 Tools/WorldCompiler/v15_bridge_survey_fit.py Build/R96BridgeHost/V15BridgeRepairCapture Build/R96SurveyHost Build/R97Fit/fit-plan.json
+          python3 Tools/WorldCompiler/test_v15_bridge_civic_source.py --bridge-root Build/R96BridgeHost/V15BridgeRepairCapture
+      - run: npm ci --no-audit --no-fund
+      - name: Compile actual original scenery with isolated fitted profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test Tests/Native/bridge-survey-fit.test.mjs
+          node Tools/WorldCompiler/capture-bridge-survey-fit.mjs
+          node --max-old-space-size=4096 Tools/WorldCompiler/compile-bridge-survey-fit.mjs Build/R96BridgeHost/V15BridgeRepairCapture
+          clang++ -std=c++20 -O2 -Wall -Wextra -Werror Engine/Native/World/NYCNativeCore.cpp Tests/Native/BridgeContactTests.cpp -o /tmp/nyc-r97-support
+          /tmp/nyc-r97-support Build/R97Fit/native-contact-fixture.txt | tee Build/R97Fit/native-support-evidence.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v15-survey-bridge-fit-evidence
+          path: |
+            Build/R97Fit/fit-plan.json
+            Build/R97Fit/capture-receipt.json
+            Build/R97Fit/visual-receipt.json
+            Build/R97Fit/bridge-contact-evidence.json
+            Build/R97Fit/native-contact-fixture.txt
+            Build/R97Fit/native-support-evidence.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  civic-source:
+    needs: fit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 17814445630
+          run-id: 51698692254
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: Build/R96BridgeHost
+      - uses: actions/download-artifact@v4
+        with:
+          name: v15-survey-bridge-fit-evidence
+          path: Build/R97Fit
+      - name: Acquire exact Office of Technology and Innovation datasets by bounded corridor
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 Tools/WorldCompiler/v15_bridge_civic_source.py Build/R96BridgeHost/V15BridgeRepairCapture Build/R97Fit/fit-plan.json Build/R97Civic/Source Build/R97Civic/civic-report.json --acquire
+          # Independent offline replay of the complete raw source query pages.
+          python3 Tools/WorldCompiler/v15_bridge_civic_source.py Build/R96BridgeHost/V15BridgeRepairCapture Build/R97Fit/fit-plan.json Build/R97Civic/Source Build/R97Civic/civic-replay.json
+          cmp Build/R97Civic/civic-report.json Build/R97Civic/civic-replay.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-bridge-civic-source-windows
+          path: Build/R97Civic
+          if-no-files-found: warn
+          retention-days: 30
