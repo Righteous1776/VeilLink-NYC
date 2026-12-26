@@ -485,25 +485,53 @@ final class NYCV10UITests:XCTestCase {
             let result=XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:predicate,object:nil)],timeout:100)
             XCTAssertEqual(result,.completed,label+"; last evidence: "+evidence.label)
         }
-        wait({$0["proof"]=="1" && $0["checkpoint"]=="1"},"Initial qualified V3 checkpoint")
+        func qualified(_ value:[String:String])->Bool{
+            guard let epoch=value["epoch"].flatMap(UInt64.init),
+                  let frame=value["checkpointFrame"].flatMap(UInt64.init),frame>0 else{return false}
+            return value["proof"]=="1" && value["checkpoint"]=="1" && value["proofEpoch"].flatMap(UInt64.init)==epoch
+        }
+        func startupGPU(_ value:[String:String])->Bool{
+            guard let ms=value["startupGPUMS"].flatMap(Double.init),ms.isFinite,ms>=0,
+                  let epoch=value["startupGPUEpoch"].flatMap(UInt64.init),
+                  let frame=value["startupGPUFrame"].flatMap(UInt64.init),frame>0 else{return false}
+            return value["epoch"].flatMap(UInt64.init)==epoch
+        }
+        func keep(_ name:String){
+            let attachment=XCTAttachment(string:evidence.label)
+            attachment.name=name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        wait({qualified($0) && startupGPU($0)},"Fresh process qualified GPU completion and V3 checkpoint")
         let before=fields()
+        keep("Lifecycle 1 fresh process GPU completion")
         app.buttons["nyc.map.open"].tap()
         let close=app.buttons["nyc.map.close"]
         XCTAssertTrue(close.waitForExistence(timeout:8));close.tap()
-        wait({$0["session"]==before["session"] && $0["epoch"] != before["epoch"] && $0["proof"]=="1" && $0["checkpoint"]=="1" && $0["proofEpoch"]==$0["epoch"]},"Map resume current-epoch proof and persisted checkpoint")
+        wait({qualified($0) && $0["session"]==before["session"] && $0["epoch"] != before["epoch"]},
+             "Map resume current-epoch proof and persisted checkpoint")
         let afterMap=fields()
+        keep("Lifecycle 2 map resume")
         XCUIDevice.shared.press(.home)
-        Thread.sleep(forTimeInterval:2)
+        let background=NSPredicate{_,_ in
+            app.state == .runningBackground || app.state == .runningBackgroundSuspended
+        }
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:background,object:nil)],timeout:8),.completed)
         app.activate()
-        wait({$0["session"]==afterMap["session"] && $0["epoch"] != afterMap["epoch"] && $0["proof"]=="1" && $0["checkpoint"]=="1"},"Foreground current-epoch proof")
+        wait({qualified($0) && $0["session"]==afterMap["session"] && $0["epoch"] != afterMap["epoch"]},
+             "Foreground current-epoch proof")
         let afterBackground=fields()
+        keep("Lifecycle 3 warm foreground resume")
         let settings=app.buttons["nyc.settings"]
         XCTAssertTrue(settings.waitForExistence(timeout:8));XCTAssertTrue(settings.isHittable);settings.tap()
-        let restore=app.buttons["Resume saved observer"]
-        XCTAssertTrue(restore.waitForExistence(timeout:8));XCTAssertTrue(restore.isEnabled);restore.tap()
-        wait({$0["session"] != afterBackground["session"] && $0["proof"]=="1" && $0["restored"]=="1" && $0["checkpoint"]=="1"},"Retired old owner, new session V3 native restore and new proof")
-        let attachment=XCTAttachment(string:"initial=\(before) map=\(afterMap) foreground=\(afterBackground) restored=\(fields())")
-        attachment.name="Real candidate lifecycle epochs and V3 native restore";attachment.lifetime = .keepAlways;add(attachment)
+        let scroll=app.scrollViews["nyc.settings.scroll"]
+        XCTAssertTrue(scroll.waitForExistence(timeout:8))
+        let restore=app.buttons["nyc.settings.resumeObserver"]
+        revealInSettings(restore,scroll:scroll)
+        XCTAssertTrue(restore.isEnabled);restore.tap()
+        wait({qualified($0) && startupGPU($0) && $0["session"] != afterBackground["session"] && $0["restored"]=="1"},
+             "New owner V3 native restore and qualified GPU completion")
+        keep("Lifecycle 4 new owner GPU completion and restore")
     }
     // Real candidate simulation, actual offline world, no new render admission.
     // This does not hold physical GPU commands or simulate a hardware hang.

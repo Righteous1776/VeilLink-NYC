@@ -63,7 +63,7 @@ jobs:
           DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if ".iOS-" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")))')
           xcrun simctl boot "$DEVICE" || true
           xcrun simctl bootstatus "$DEVICE" -b
-          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$DEVICE" CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/WorldInteractionDerived -resultBundlePath Build/WorldInteraction.xcresult -parallel-testing-enabled NO -only-testing:NYCV10UITests/NYCV10UITests/testCandidatePavilionEntryAndReturn -only-testing:NYCV10UITests/NYCV10UITests/testV14SettingsLanguageAndAudioControls test
+          xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$DEVICE" CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/WorldInteractionDerived -resultBundlePath Build/WorldInteraction.xcresult -parallel-testing-enabled NO -only-testing:NYCV10UITests/NYCV10UITests/testCandidatePavilionEntryAndReturn -only-testing:NYCV10UITests/NYCV10UITests/testV14SettingsLanguageAndAudioControls -only-testing:NYCV10UITests/NYCV10UITests/testCandidateMapBackgroundAndCheckpointRestart test
       - name: Verify current compiled app resource equality
         if: ${{ !cancelled() }}
         run: |

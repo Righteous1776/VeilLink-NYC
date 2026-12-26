@@ -373,7 +373,15 @@ final class NYCV8PreviewModel: ObservableObject {
         let storeStatus=(Self.v3.error() ?? "none").replacingOccurrences(of:" ",with:"_")
         let freeze=snapshot.pendingFreezeEpoch.map{String($0)} ?? "none"
         let proofEpoch=snapshot.renderProofEpoch.map{String($0)} ?? "none"
-        let value="session=\(journal.session) epoch=\(snapshot.epoch) proof=\(proof ? 1:0) checkpoint=\(saved != nil ? 1:0) checkpointRoom=\(checkpointRoom) checkpointFrame=\(checkpointFrame) checkpointX=\(checkpointX) checkpointZ=\(checkpointZ) checkpointView=\(checkpointView) checkpointHeading=\(checkpointHeading) restored=\(restored ? 1:0) store=\(storeStatus) freeze=\(freeze) proofEpoch=\(proofEpoch) phase=\(journal.currentPhase().rawValue)"
+        func startupFields(_ name:String,_ record:V8RuntimeJournal.StartupFrameRecord?)->String{
+            let ms=record.map{String($0.elapsedMS)} ?? "unavailable"
+            let frame=record.map{String($0.receipt)} ?? "unavailable"
+            let epoch=record.map{String($0.epoch)} ?? "unavailable"
+            return " \(name)MS=\(ms) \(name)Frame=\(frame) \(name)Epoch=\(epoch)"
+        }
+        let value="session=\(journal.session) epoch=\(snapshot.epoch) proof=\(proof ? 1:0) checkpoint=\(saved != nil ? 1:0) checkpointRoom=\(checkpointRoom) checkpointFrame=\(checkpointFrame) checkpointX=\(checkpointX) checkpointZ=\(checkpointZ) checkpointView=\(checkpointView) checkpointHeading=\(checkpointHeading) restored=\(restored ? 1:0) store=\(storeStatus) freeze=\(freeze) proofEpoch=\(proofEpoch) phase=\(journal.currentPhase().rawValue)" +
+            startupFields("startupGPU",snapshot.startupGPUCompletion) +
+            startupFields("startupPresented",snapshot.startupPresentation)
         if qaEvidence != value{qaEvidence=value}
     }
     func exportData(completion:@escaping(Result<Data,Error>)->Void) {

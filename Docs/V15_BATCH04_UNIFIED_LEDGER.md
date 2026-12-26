@@ -767,3 +767,9 @@ Owner explicitly requires retaining prior validated optimization and avoiding re
 - Intake exact `0a11995ffab498ca527f9d032963f9748d7b0db3`. R110 world-interaction 51963444407 scene producer passed, simulator job still running at inspection. R115 world-interaction 51965066503 queued.
 - The existing pavilion simulator case now requires a real session, numeric presentation epoch and positive readback frame before crediting checkpoints. After each successful checkpoint it immediately attaches the actual lifecycle evidence as JSON for exterior, entry, new-owner restore and return. Earlier successful checkpoints remain available for inspection if a later assertion stops the test.
 - Local Swift 6.2.4 UI test syntax and diff checks passed. Apple simulator replay remains pending. Strict 8/20, no dedicated CI wait.
+
+### R117 — A1 capture fresh-process GPU completion and warm resume on the full-world app (2026-12-26)
+
+- Intake exact `2d19e8b891cc142d04ff0bad2a1b5f1f8f0d0ac8`. R116 full-world interaction 51965161030 was in progress at inspection.
+- The opt-in lifecycle probe exposes separate startup GPU-completed and drawable-presented frame, epoch and elapsed fields. Presentation remains unavailable on the simulator. The existing candidate lifecycle regression now runs beside pavilion and settings against the full-world simulator app. It independently retains the fresh-process GPU/readback, map return, same-process foreground return and new-owner restore witnesses. It requires a current-epoch checkpoint at each stage.
+- Local Swift 6.2.4 Preview and UI test syntax, workflow YAML/target selection and diff checks passed. Simulator execution and physical first paint remain open. Strict 8/20. No dedicated CI wait.
