@@ -60,6 +60,12 @@ NATIVE_ROOTS = {
         "verifier": "Tools/CI/v15-audit-app-evidence.py",
         "license": "generated-candidate-review-open",
     },
+    "V15TransportRuntime": {
+        "required": False,
+        "receipts": ("RAIL_MODELS.json",),
+        "verifier": "Tools/CI/v15-rail-runtime-staging.py",
+        "license": "declared-cc0-1.0-in-v15-transport-lock",
+    },
     "V15RoadRuntime": {
         "required": False,
         "receipts": ("ROAD_RUNTIME.json",),
@@ -306,9 +312,8 @@ def inspect_native_roots(census, embedded, repo):
         if row["path"].startswith("NativeWorld/"):
             pieces = row["path"].split("/")
             by_root[pieces[1]].append(row)
-    require(set(by_root) == {name for name, cfg in NATIVE_ROOTS.items()
-                             if cfg["required"]} or
-            set(by_root) == set(NATIVE_ROOTS),
+    require({name for name, cfg in NATIVE_ROOTS.items() if cfg["required"]}
+            <= set(by_root) <= set(NATIVE_ROOTS),
             "unexpected NativeWorld root inventory: " + repr(sorted(by_root)))
     for name, cfg in NATIVE_ROOTS.items():
         if cfg["required"]:
@@ -705,9 +710,27 @@ def main():
     parser.add_argument("--app", type=Path, required=True)
     parser.add_argument("--app-evidence-dir", type=Path, required=True)
     parser.add_argument("--source-commit", required=True)
+    parser.add_argument("--rail-staging", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     result = inspect(args.repo, args.app, args.app_evidence_dir, args.source_commit)
+    # The optional runtime root is permitted in legacy fixtures, but a real
+    # inventory containing it must independently bind its finalized receipt.
+    if "V15TransportRuntime" in result["stagedNativeRoots"]:
+        require(args.rail_staging is not None, "rail staging receipt required for packaged rail")
+        spec = importlib.util.spec_from_file_location(
+            "rail_staging", Path(__file__).with_name("v15-rail-runtime-staging.py"))
+        rail = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rail)
+        receipt = rail.verify_final_receipt(args.repo, args.app, read_json(args.rail_staging),
+                                            args.source_commit)
+        result["railRuntimeStaging"] = {
+            "receiptSHA256": hashlib.sha256(args.rail_staging.read_bytes()).hexdigest(),
+            "runId": receipt["runId"], "artifactId": receipt["artifactId"],
+            "archiveSHA256": receipt["archiveSHA256"],
+            "appMembership": receipt["appMembership"], "productionWorldVerified": False}
+    else:
+        require(args.rail_staging is None, "rail receipt without matching app resource root")
     with args.output.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, sort_keys=True, ensure_ascii=False, indent=2)
         stream.write("\n")

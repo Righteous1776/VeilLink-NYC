@@ -45,6 +45,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ROAD_ARTIFACT_ID: ${{ needs.road-producer.outputs.artifact-id }}
           ROAD_ARTIFACT_DIGEST: ${{ needs.road-producer.outputs.artifact-digest }}
+          RAIL_ARTIFACT_ID: ${{ needs.road-producer.outputs.rail-artifact-id }}
+          RAIL_ARTIFACT_DIGEST: ${{ needs.road-producer.outputs.rail-artifact-digest }}
+          RAIL_CONVERSION_DIGEST: ${{ needs.road-producer.outputs.rail-conversion-digest }}
         run: bash Tools/CI/run-v15-apple-readiness.sh
       - uses: actions/upload-artifact@v4
         if: always()
@@ -60,6 +63,7 @@ jobs:
             Build/ReleaseEquivalentRegression.json
             Build/ReleaseEquivalentRegression-outputs
             Build/RoadRuntimeStaging.json
+            Build/RailRuntimeStaging.json
             Build/ReadinessLogs
             Build/ActualAppEvidence
             Build/StaticResourceEvidence.json

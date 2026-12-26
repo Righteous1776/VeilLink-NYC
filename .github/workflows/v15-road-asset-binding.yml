@@ -25,6 +25,15 @@ on:
       artifact-digest:
         description: Verified road runtime archive SHA256
         value: ${{ jobs.source-binding.outputs.artifact-digest }}
+      rail-artifact-id:
+        description: Verified same-run imported rail pack identifier
+        value: ${{ jobs.source-binding.outputs.rail-artifact-id }}
+      rail-artifact-digest:
+        description: Verified imported rail archive SHA256
+        value: ${{ jobs.source-binding.outputs.rail-artifact-digest }}
+      rail-conversion-digest:
+        description: Exact original source conversion manifest SHA256
+        value: ${{ jobs.source-binding.outputs.rail-conversion-digest }}
 permissions:
   contents: read
   actions: read
@@ -35,6 +44,9 @@ jobs:
     outputs:
       artifact-id: ${{ steps.pack.outputs.artifact-id }}
       artifact-digest: ${{ steps.pack.outputs.artifact-digest }}
+      rail-artifact-id: ${{ steps.rail-pack.outputs.artifact-id }}
+      rail-artifact-digest: ${{ steps.rail-pack.outputs.artifact-digest }}
+      rail-conversion-digest: ${{ steps.rail-stage.outputs.conversion-digest }}
       pickup-required: ${{ steps.scope.outputs.required }}
       pickup-artifact-id: ${{ steps.pickup-pack.outputs.artifact-id }}
       pickup-artifact-digest: ${{ steps.pickup-pack.outputs.artifact-digest }}
@@ -88,7 +100,13 @@ jobs:
       # historical conversion artifact. Reuse this exact validated source
       # conversion; no additional intake, geometry conversion or runner.
       - name: Rebuild original imported rail runtime from same converted assets
-        run: node Tools/CI/stage-v15-rail-models.mjs Build/V15Transport Build/V15TransportRuntime --same-run
+        id: rail-stage
+        run: |
+          node Tools/CI/stage-v15-rail-models.mjs Build/V15Transport Build/V15TransportRuntime --same-run
+          digest="$(sha256sum Build/V15Transport/CONVERSION_MANIFEST.json | cut -d ' ' -f 1)"
+          python3 Tools/CI/v15-rail-runtime-staging.py verify --root Build/V15TransportRuntime \
+            --source-commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --conversion-manifest-digest "$digest"
+          echo "conversion-digest=$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         id: rail-pack
         with:

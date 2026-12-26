@@ -10,7 +10,7 @@ cd "$ROOT"
 REPO="Righteous1776/VeilLink-NYC"
 API="https://api.github.com/repos/${REPO}"
 APP="Build/V14NovaSDK/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app"
-mkdir -p Build/ReadinessLogs Build/NativeWorld Build/V15TransportRuntime
+mkdir -p Build/ReadinessLogs Build/NativeWorld
 
 fetch_artifact_id() {
   local artifact_id="$1"
@@ -66,6 +66,21 @@ python3 Tools/CI/v15-road-runtime-staging.py stage --repo . \
   --destination Build/NativeWorld/V15RoadRuntime \
   --output "$ROAD_RECEIPT" | tee Build/ReadinessLogs/road-runtime-stage.log
 
+RAIL_RECEIPT=Build/RailRuntimeStaging.json
+: "${RAIL_ARTIFACT_ID:?same-workflow rail artifact ID required}"
+: "${RAIL_ARTIFACT_DIGEST:?same-workflow rail archive digest required}"
+: "${RAIL_CONVERSION_DIGEST:?same-workflow conversion receipt digest required}"
+[[ "$RAIL_ARTIFACT_ID" =~ ^[0-9]+$ ]]
+curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+  "${API}/actions/artifacts/${RAIL_ARTIFACT_ID}" -o /tmp/rail-artifact.json
+python3 Tools/CI/v15-rail-runtime-staging.py stage \
+  --source-commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
+  --conversion-manifest-digest "$RAIL_CONVERSION_DIGEST" \
+  --artifact-id "$RAIL_ARTIFACT_ID" --archive-digest "${RAIL_ARTIFACT_DIGEST#sha256:}" \
+  --metadata /tmp/rail-artifact.json --listing /tmp/road-artifacts.json \
+  --root Build/NativeWorld/V15TransportRuntime --output "$RAIL_RECEIPT" \
+  | tee Build/ReadinessLogs/rail-runtime-stage.log
+
 fetch_artifact_id 16841158186 Build/NativeWorld/V15RegionalCandidate
 fetch_artifact_id 16841087524 Build/RegionalEvidenceReceipt
 
@@ -89,6 +104,11 @@ cmp Build/WalkerBefore.json Build/WalkerAfter.json
 python3 Tools/CI/v15-road-runtime-staging.py finalize --repo . \
   --source-commit "$GITHUB_SHA" --app "$APP" --receipt "$ROAD_RECEIPT" \
   --output "$ROAD_RECEIPT" | tee Build/ReadinessLogs/road-runtime-finalize.log
+python3 Tools/CI/v15-rail-runtime-staging.py finalize \
+  --source-commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
+  --conversion-manifest-digest "$RAIL_CONVERSION_DIGEST" \
+  --app "$APP" --receipt "$RAIL_RECEIPT" --output "$RAIL_RECEIPT" \
+  | tee Build/ReadinessLogs/rail-runtime-finalize.log
 ROAD_STATUS="$(python3 -c 'import json; print(json.load(open("Build/RoadRuntimeStaging.json"))["status"])')"
 test "$ROAD_STATUS" = "staged-verified"
 echo "road_runtime_staged=1 road_runtime_status=staged-verified"
@@ -109,12 +129,13 @@ python3 Tools/CI/v15-audit-app-evidence.py "$APP" --source-commit "$GITHUB_SHA" 
 python3 Tools/CI/test-v15-package-input-inventory.py 2>&1 | tee Build/ReadinessLogs/package-input-inventory-selftest.log
 python3 Tools/CI/test-v15-prepack-estimate.py 2>&1 | tee Build/ReadinessLogs/prepack-estimate-selftest.log
 python3 Tools/CI/test-v15-resource-closure-model.py 2>&1 | tee Build/ReadinessLogs/resource-closure-selftest.log
+python3 Tools/CI/test-v15-rail-runtime-staging.py 2>&1 | tee Build/ReadinessLogs/rail-staging-selftest.log
 python3 Tools/CI/test-v15-road-runtime-staging.py 2>&1 | tee Build/ReadinessLogs/road-staging-selftest.log
 python3 Tools/CI/test-v15-road-rebuild.py 2>&1 | tee Build/ReadinessLogs/road-rebuild-selftest.log
 python3 Tools/CI/test-v15-release-equivalent-regression.py 2>&1 | tee Build/ReadinessLogs/regression-tool-selftest.log
 python3 Tools/CI/v15-package-input-inventory.py --repo . --app "$APP" \
   --app-evidence-dir Build/ActualAppEvidence --source-commit "$GITHUB_SHA" \
-  --output Build/PackageInputInventory.json | tee Build/ReadinessLogs/package-input-inventory.log
+  --rail-staging "$RAIL_RECEIPT" --output Build/PackageInputInventory.json | tee Build/ReadinessLogs/package-input-inventory.log
 python3 Tools/CI/v15-prepack-estimate.py --app-evidence-dir Build/ActualAppEvidence \
   --source-commit "$GITHUB_SHA" --output Build/PrepackEstimate.json \
   | tee Build/ReadinessLogs/prepack-estimate.log
