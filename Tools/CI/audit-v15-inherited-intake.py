@@ -31,6 +31,22 @@ def ancestor(earlier, later):
                    check=True)
 
 
+def file_versions(filename, original, handoff, current):
+    versions = {}
+    for stage, commit in (("source", original), ("handoff", handoff), ("current", current)):
+        raw = git("cat-file", "blob", f"{commit}:{filename}")
+        versions[stage + "SHA256"] = hashlib.sha256(raw).hexdigest()
+        if filename.startswith("Tools/CI/") and filename.endswith("-lock.json"):
+            lock = json.loads(raw)
+            upstream = lock.get("stagingCommit", lock.get("sourceCommit"))
+            require(isinstance(upstream, str) and re.fullmatch(r"[0-9a-f]{40}", upstream),
+                    f"full upstream commit required: {stage} {filename}")
+            resolved = git("rev-parse", "--verify", upstream + "^{commit}").decode().strip()
+            require(resolved == upstream, f"upstream must identify a commit: {stage} {filename}")
+            versions[stage + "UpstreamCommit"] = upstream
+    return versions
+
+
 def audit(commit):
     source = git("rev-parse", "--verify", commit + "^{commit}").decode().strip()
     manifest_raw = git("show", f"{source}:{MANIFEST}")
@@ -58,12 +74,7 @@ def audit(commit):
         files = {}
         for filename in batch["owners"] + batch["inputs"]:
             require(filename not in files, f"duplicate input: {filename}")
-            current = git("show", f"{source}:{filename}")
-            historical = git("show", f"{handoff}:{filename}")
-            files[filename] = {
-                "currentSHA256": hashlib.sha256(current).hexdigest(),
-                "handoffSHA256": hashlib.sha256(historical).hexdigest(),
-            }
+            files[filename] = file_versions(filename, batch["sourceCommit"], handoff, source)
         batches.append({**batch, "handoffPath": path, "taskIds": found_ids, "files": files})
     return {
         "sourceCommit": source,
