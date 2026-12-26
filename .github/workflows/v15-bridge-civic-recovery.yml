@@ -1,11 +1,8 @@
 name: V15 civic source recovery replay (no IPA)
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'Tools/WorldCompiler/v15_bridge_civic_source.py'
-      - 'Tools/WorldCompiler/test_v15_bridge_civic_source.py'
-      - '.github/workflows/v15-bridge-civic-recovery.yml'
+  # Historical R97 recovery is pinned to immutable inputs. R98's source
+  # topology workflow now runs the legacy tests and exact retained replay on
+  # shared helper changes; do not repeat the old network acquisition by default.
   workflow_dispatch:
 permissions:
   contents: read

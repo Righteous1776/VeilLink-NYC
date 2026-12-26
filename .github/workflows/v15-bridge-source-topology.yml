@@ -1,0 +1,66 @@
+name: V15 source bridge topology and measured profiles (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_bridge_source_topology.py'
+      - 'Tools/WorldCompiler/test_v15_bridge_source_topology.py'
+      - 'Tools/WorldCompiler/v15_bridge_civic_source.py'
+      - 'Tools/WorldCompiler/test_v15_bridge_civic_source.py'
+      - '.github/workflows/v15-bridge-source-topology.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  topology:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 17814445630
+          run-id: 51698692254
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: Build/R96BridgeHost
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 17883681938
+          run-id: 51876611029
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: Build/R97Fit
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 17883608719
+          run-id: 51877095742
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: Build/R97CivicRecovered
+      - name: Exact R97 replay and expanded source topology contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 Tools/WorldCompiler/test_v15_bridge_civic_source.py --bridge-root Build/R96BridgeHost/V15BridgeRepairCapture
+          python3 Tools/WorldCompiler/test_v15_bridge_source_topology.py --bridge-root Build/R96BridgeHost/V15BridgeRepairCapture --fit Build/R97Fit/fit-plan.json --retained-root Build/R97CivicRecovered/Source --retained-report Build/R97CivicRecovered/civic-report.json
+          mkdir -p Build/R98
+          python3 Tools/WorldCompiler/v15_bridge_source_topology.py Build/R96BridgeHost/V15BridgeRepairCapture Build/R97Fit/fit-plan.json Build/R97CivicRecovered/Source Build/R97CivicRecovered/civic-report.json Build/R98/Source Build/R98/query-plan.json --plan-only
+      - name: Acquire complete named civic bridge corridor and compile source topology
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 Tools/WorldCompiler/v15_bridge_source_topology.py Build/R96BridgeHost/V15BridgeRepairCapture Build/R97Fit/fit-plan.json Build/R97CivicRecovered/Source Build/R97CivicRecovered/civic-report.json Build/R98/Source Build/R98/topology-report.json --acquire
+          python3 Tools/WorldCompiler/v15_bridge_source_topology.py Build/R96BridgeHost/V15BridgeRepairCapture Build/R97Fit/fit-plan.json Build/R97CivicRecovered/Source Build/R97CivicRecovered/civic-report.json Build/R98/Source Build/R98/topology-replay.json
+          cmp Build/R98/topology-report.json Build/R98/topology-replay.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-bridge-source-topology-evidence
+          path: Build/R98
+          if-no-files-found: warn
+          retention-days: 30

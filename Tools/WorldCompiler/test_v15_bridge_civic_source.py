@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local fixture-only civic intake and exact hash/census replay negatives."""
 import argparse
+from dataclasses import replace
 import json
 from pathlib import Path
 import tempfile
@@ -125,6 +126,21 @@ class ReplayTests(unittest.TestCase):
         acquire_query(self.root,self.key,self.kind,self.box,FixtureFetcher([row(1)]))
         with self.assertRaisesRegex(ValueError,"manifest identity"):
             verify_query(self.root,self.key,self.kind,wkt(rect(1,1,64,64)))
+    def test_explicit_dataset_contract_requires_exact_predicate(self):
+        ds=replace(DATASETS['elevation'],where='sub_code in (300020)')
+        m=acquire_query(self.root,self.key,'new-deck',self.box,FixtureFetcher([row(1)]),dataset=ds)
+        self.assertEqual(m['queryContract']['page']['$where'],query_params(ds,self.box)['$where'])
+        self.assertEqual(len(verify_query(self.root,self.key,'new-deck',self.box,dataset=ds)[0]),1)
+        other=replace(ds,where='sub_code in (300000)')
+        with self.assertRaisesRegex(ValueError,'explicit source query contract mismatch'):
+            verify_query(self.root,self.key,'new-deck',self.box,dataset=other)
+    def test_explicit_contract_missing_fails_closed(self):
+        ds=replace(DATASETS['elevation'],where='sub_code in (300020)')
+        m=acquire_query(self.root,self.key,'new-deck',self.box,FixtureFetcher([row(1)]),dataset=ds)
+        del m['queryContract']
+        (self.root/self.key/'manifest.json').write_bytes(encode(m))
+        with self.assertRaisesRegex(ValueError,'explicit source query contract mismatch'):
+            verify_query(self.root,self.key,'new-deck',self.box,dataset=ds)
     def test_duplicate_system_id_rejected(self):
         with self.assertRaisesRegex(ValueError,"unique"):
             acquire_query(self.root,self.key,self.kind,self.box,FixtureFetcher([row(1),row(1)]))

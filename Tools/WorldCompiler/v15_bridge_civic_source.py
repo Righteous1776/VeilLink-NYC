@@ -304,8 +304,8 @@ def save_bytes(path,raw):
     return dict(file=path.name,bytes=len(raw),sha256=sha(raw))
 
 
-def acquire_query(root,key,kind,polygon,fetch=fetch_json):
-    ds=DATASETS[kind];out=root/key;out.mkdir()
+def acquire_query(root,key,kind,polygon,fetch=fetch_json,*,dataset=None):
+    ds=dataset or DATASETS[kind];out=root/key;out.mkdir()
     resource="/resource/"+ds.id+".json";meta="/api/views/"+ds.id+".json"
     before=fetch(meta,{})
     info=metadata_fingerprint(before,ds)
@@ -329,6 +329,8 @@ def acquire_query(root,key,kind,polygon,fetch=fetch_json):
     manifest=dict(schema=SCHEMA,query=key,dataset=kind,official=info,polygon=polygon,
         sourceURL=BASE+resource,rows=count,vertices=vertices,metadataBefore=m0,metadataAfter=m1,
         countBefore=count0,countAfter=count1,pages=pages)
+    if dataset is not None:
+        manifest["queryContract"]={"count":query_params(ds,polygon,True),"page":query_params(ds,polygon)}
     out_json(out/"manifest.json",manifest)
     return manifest
 
@@ -342,12 +344,14 @@ def replay_bytes(root,row,expected):
     return raw
 
 
-def verify_query(root,key,kind,polygon):
-    ds=DATASETS[kind];out=root/key
+def verify_query(root,key,kind,polygon,*,dataset=None):
+    ds=dataset or DATASETS[kind];out=root/key
     raw=bounded(out/"manifest.json",1024*1024)
     j=parse_json(raw)
     need((j["schema"]==SCHEMA or (j["schema"]==LEGACY_SCHEMA and kind in ("building","centerline"))) and j["query"]==key and j["dataset"]==kind and j["polygon"]==polygon and
          j["sourceURL"]==BASE+"/resource/"+ds.id+".json","query manifest identity")
+    if dataset is not None:
+        need(j.get("queryContract")=={"count":query_params(ds,polygon,True),"page":query_params(ds,polygon)},"explicit source query contract mismatch")
     before=metadata_fingerprint(replay_bytes(out,j["metadataBefore"],"metadata-before.json"),ds)
     after=metadata_fingerprint(replay_bytes(out,j["metadataAfter"],"metadata-after.json"),ds)
     need(before==j["official"] and before["revision"]==after["revision"],"source revision join")
