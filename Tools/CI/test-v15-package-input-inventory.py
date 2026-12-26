@@ -244,6 +244,30 @@ class PackageInputInventoryTests(unittest.TestCase):
         self.assertFalse(result["passed"])
         self.assertFalse(result["checks"]["actualAppMembership"]["pass"])
 
+    def test_rejects_same_size_same_mode_substitution_and_recovers(self):
+        target = self.fx.app / "NativeWorld/V15Walker/RIG.json"
+        original = target.read_bytes()
+        old_mode = stat.S_IMODE(target.stat().st_mode)
+        target.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+        self.assertEqual(target.stat().st_size, len(original))
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), old_mode)
+        result = self.run_tool()
+        self.assertFalse(result["passed"])
+        membership = result["checks"]["actualAppMembership"]
+        self.assertFalse(membership["pass"])
+        self.assertEqual(membership["detail"]["changedMembers"],
+                         ["NativeWorld/V15Walker/RIG.json"])
+        target.write_bytes(original)
+        self.assertTrue(self.run_tool()["passed"])
+
+    def test_rejects_same_size_mode_change(self):
+        target = self.fx.app / "NativeWorld/V15Walker/RIG.json"
+        mode = stat.S_IMODE(target.stat().st_mode)
+        target.chmod(mode ^ 0o100)
+        self.assertFalse(self.run_tool()["checks"]["actualAppMembership"]["pass"])
+        target.chmod(mode)
+        self.assertTrue(self.run_tool()["checks"]["actualAppMembership"]["pass"])
+
     def test_rejects_tampered_census_and_source_commit(self):
         census_path = self.fx.evidence / "base-size.json"
         original = census_path.read_bytes()

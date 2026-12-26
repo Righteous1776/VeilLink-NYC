@@ -25,6 +25,9 @@ final class V15RailImportedModel {
         }
         let schema,convertedRun:Int
         let sourceCommit:String
+        // Schema 2 is a rebuilt same-source artifact. The historical
+        // schema remains readable; no old conversion run is relabelled.
+        let producerCommit,conversionManifestSHA256:String?
         let rows:[Row]
     }
     struct Instance {
@@ -117,8 +120,15 @@ final class V15RailImportedModel {
         let meta=try receiptURL.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey])
         try Self.require(meta.isRegularFile==true && (meta.fileSize ?? 0)>0 && (meta.fileSize ?? 0)<=128*1024,"receipt extent")
         let receipt=try JSONDecoder().decode(Receipt.self,from:Data(contentsOf:receiptURL))
-        try Self.require(receipt.schema==1 && receipt.sourceCommit==(aerospace ? Self.aerospaceCommit:Self.sourceCommit) &&
-                         receipt.convertedRun==(aerospace ? 48213389101:48207647807) &&
+        let historical=receipt.schema==1 && receipt.convertedRun==(aerospace ? 48213389101:48207647807)
+        let recordedBuild=Bundle.main.object(forInfoDictionaryKey:"NYCBuildCommit") as? String
+        let rebuilt = !aerospace && receipt.schema==2 && receipt.convertedRun>0 &&
+            recordedBuild != nil && receipt.producerCommit==recordedBuild &&
+            receipt.producerCommit?.count==40 &&
+            receipt.producerCommit?.allSatisfy{"0123456789abcdef".contains($0)}==true &&
+            receipt.conversionManifestSHA256?.count==64 &&
+            receipt.conversionManifestSHA256?.allSatisfy{"0123456789abcdef".contains($0)}==true
+        try Self.require((historical || rebuilt) && receipt.sourceCommit==(aerospace ? Self.aerospaceCommit:Self.sourceCommit) &&
                          receipt.rows.count==pins.count && Set(receipt.rows.map(\.id))==Set(pins.keys),"receipt version")
         guard let row=receipt.rows.first(where:{$0.id==id}),let pin=pins[id],
               row.sourceSHA256==pin else { throw Fault.invalid("source pin") }

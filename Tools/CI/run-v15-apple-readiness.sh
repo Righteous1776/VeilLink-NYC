@@ -108,6 +108,7 @@ python3 Tools/CI/v15-audit-app-evidence.py "$APP" --source-commit "$GITHUB_SHA" 
 
 python3 Tools/CI/test-v15-package-input-inventory.py 2>&1 | tee Build/ReadinessLogs/package-input-inventory-selftest.log
 python3 Tools/CI/test-v15-prepack-estimate.py 2>&1 | tee Build/ReadinessLogs/prepack-estimate-selftest.log
+python3 Tools/CI/test-v15-resource-closure-model.py 2>&1 | tee Build/ReadinessLogs/resource-closure-selftest.log
 python3 Tools/CI/test-v15-road-runtime-staging.py 2>&1 | tee Build/ReadinessLogs/road-staging-selftest.log
 python3 Tools/CI/test-v15-road-rebuild.py 2>&1 | tee Build/ReadinessLogs/road-rebuild-selftest.log
 python3 Tools/CI/test-v15-release-equivalent-regression.py 2>&1 | tee Build/ReadinessLogs/regression-tool-selftest.log

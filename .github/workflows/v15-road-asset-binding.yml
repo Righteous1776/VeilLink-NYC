@@ -84,6 +84,18 @@ jobs:
             Build/V15Transport/CONVERSION_MANIFEST.json
           if-no-files-found: error
           retention-days: 30
+      # The isolated rail lab no longer depends solely on its expired
+      # historical conversion artifact. Reuse this exact validated source
+      # conversion; no additional intake, geometry conversion or runner.
+      - name: Rebuild original imported rail runtime from same converted assets
+        run: node Tools/CI/stage-v15-rail-models.mjs Build/V15Transport Build/V15TransportRuntime --same-run
+      - uses: actions/upload-artifact@v4
+        id: rail-pack
+        with:
+          name: NYC-V15-Imported-Rail-Runtime-Rebuilt
+          path: Build/V15TransportRuntime/
+          if-no-files-found: error
+          retention-days: 30
       - name: Rebuild and verify intact pickup review from the same converted assets
         if: steps.scope.outputs.required == 'true'
         run: bash Tools/CI/build-v15-pickup-review.sh

@@ -250,21 +250,12 @@ def classify_member(path):
 
 
 def scan_actual_app(app):
-    app = Path(app)
-    require(app.is_dir() and not app.is_symlink(), "real app bundle required")
-    files = {}
-    for folder, dirs, names in os.walk(app, followlinks=False):
-        base = Path(folder)
-        for name in dirs:
-            require(not (base / name).is_symlink(), "symlink in app bundle")
-        for name in names:
-            path = base / name
-            info = path.lstat()
-            require(stat.S_ISREG(info.st_mode), "non-regular app member")
-            relative = path.relative_to(app).as_posix()
-            require(relative not in files, "duplicate app member")
-            files[relative] = (info.st_size, stat.S_IMODE(info.st_mode))
-    return files
+    # The original metadata-only rescan accepted a substituted file of the
+    # same byte length and permissions. Independently rehash every member
+    # using the bounded provenance reader, including its before/after fence
+    # and case/Unicode collision checks.
+    return {row["path"]: (row["bytes"], row["mode"], row["sha256"])
+            for row in p.inventory(app)}
 
 
 def verify_legacy_references(repo):
@@ -460,18 +451,22 @@ def inspect(repo, app, evidence_dir, source_commit):
     provenance_rows = {row["path"]: row for row in provenance["members"]}
     membership_ok = (set(app_files) == set(census_rows) == set(provenance_rows)
                      and len(census_rows) == census["inputFiles"])
+    changed_members = []
     if membership_ok:
-        for path, (size, mode) in app_files.items():
-            if census_rows[path]["logicalBytes"] != size or provenance_rows[path]["bytes"] != size:
-                membership_ok = False
-                break
-            if provenance_rows[path].get("mode") is not None and provenance_rows[path]["mode"] != mode:
-                membership_ok = False
-                break
+        for path, (size, mode, sha) in app_files.items():
+            if (census_rows[path]["logicalBytes"] != size
+                    or provenance_rows[path]["bytes"] != size
+                    or census_rows[path]["sha256"] != sha
+                    or provenance_rows[path]["sha256"] != sha
+                    or provenance_rows[path].get("mode") != mode):
+                changed_members.append(path)
+        membership_ok = not changed_members
     check("actualAppMembership", membership_ok, {
         "appMemberCount": len(app_files), "censusMemberCount": len(census_rows),
         "provenanceMemberCount": len(provenance_rows),
-        "logicalBytes": sum(size for size, _ in app_files.values()),
+        "logicalBytes": sum(size for size, _, _ in app_files.values()),
+        "changedMembers": changed_members[:20],
+        "independentContentRehash": True,
     })
 
     # 4. project.yml exact source/resource roots and source-controlled input hashes.

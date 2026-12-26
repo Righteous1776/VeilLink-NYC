@@ -5,10 +5,17 @@ import {deflateSync} from 'node:zlib';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 
-const [source,out]=process.argv.slice(2);
+const [source,out,mode,...extra]=process.argv.slice(2);
 const assert=(ok,message)=>{if(!ok)throw Error(message)};
 const sha=b=>createHash('sha256').update(b).digest('hex');
-const manifest=JSON.parse(await readFile(path.join(source,'CONVERSION_MANIFEST.json'),'utf8'));
+assert(extra.length===0&&(mode===undefined||mode==='--same-run'),'rail staging mode');
+const sameRun=mode==='--same-run';
+const producerRun=sameRun?Number(process.env.GITHUB_RUN_ID):48207647807;
+const producerCommit=process.env.GITHUB_SHA;
+assert(!sameRun||(Number.isSafeInteger(producerRun)&&producerRun>0&&
+ /^[a-f0-9]{40}$/.test(producerCommit??'')),'same-run producer identity');
+const manifestBytes=await readFile(path.join(source,'CONVERSION_MANIFEST.json'));
+const manifest=JSON.parse(manifestBytes);
 const lock=JSON.parse(await readFile('Tools/CI/v15-transport-lock.json','utf8'));
 const chosen=[['metro-train-car',1],['rail-track-straight',2]];
 const require=createRequire(import.meta.url);
@@ -101,7 +108,10 @@ try{
   }
   rows.push({id,lod,sourceSHA256:record.sourceSHA256,index:indexFile,geometry:geometryFile,images:refs,triangles:j.triangles});
  }
- const receipt={schema:1,sourceCommit:lock.stagingCommit,convertedRun:48207647807,rows};
+ const receipt=sameRun
+   ?{schema:2,sourceCommit:lock.stagingCommit,convertedRun:producerRun,
+     producerCommit,conversionManifestSHA256:sha(manifestBytes),rows}
+   :{schema:1,sourceCommit:lock.stagingCommit,convertedRun:producerRun,rows};
  await put('RAIL_MODELS.json',Buffer.from(JSON.stringify(receipt,null,2)+'\n'));
  console.log('V15_RAIL_MODEL_PACK PASS',rows.map(x=>[x.id,x.lod,x.triangles]),images.size,total);
 }catch(e){await rm(out,{recursive:true,force:true});throw e}

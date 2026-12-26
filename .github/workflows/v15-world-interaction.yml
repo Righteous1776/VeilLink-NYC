@@ -22,6 +22,12 @@ on:
       - 'Tools/CI/analyze-v15-care-navigation.py'
       - 'Tools/CI/analyze-v15-civic.py'
       - 'Tools/WorldCompiler/prepare-app-icon.py'
+      - 'Tools/CI/v15-resource-closure-model.py'
+      - 'Tools/CI/test-v15-resource-closure-model.py'
+      - 'Tools/CI/v15-audit-app-evidence.py'
+      - 'Tools/CI/audit-v15-release-inputs.py'
+      - 'Tools/CI/v15-release-provenance.py'
+      - 'Tools/CI/v15-release-inventory-join.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -126,6 +132,7 @@ jobs:
           xcrun simctl bootstatus "$DEVICE" -b
           xcodebuild -project VeilLinkNYC.xcodeproj -scheme NYCV10UI -configuration NativeRC -destination "platform=iOS Simulator,id=$DEVICE" CODE_SIGNING_ALLOWED=NO NYC_BUILD_COMMIT="$GITHUB_SHA" -derivedDataPath Build/WorldInteractionDerived -resultBundlePath Build/WorldInteraction.xcresult -parallel-testing-enabled NO -only-testing:NYCV10UITests/NYCV10UITests/testCandidatePavilionEntryAndReturn -only-testing:NYCV10UITests/NYCV10UITests/testV14SettingsLanguageAndAudioControls test
       - name: Verify current compiled app resource equality
+        if: ${{ !cancelled() }}
         run: |
           python3 - <<'PY'
           import hashlib,pathlib
@@ -141,6 +148,16 @@ jobs:
                   assert hashlib.file_digest(left,"sha256").digest()==hashlib.file_digest(right,"sha256").digest(), p
           print("V15_WORLD_INTERACTION_EMBEDDED_RESOURCES PASS",len(files))
           PY
+      - name: Record exact same-source full-world app census for S1/S4
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          APP="Build/WorldInteractionDerived/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app"
+          test -d "$APP"
+          python3 Tools/CI/test-v15-resource-closure-model.py
+          args=()
+          if [ -d "$APP.dSYM" ]; then args+=(--dsym "$APP.dSYM"); fi
+          python3 Tools/CI/v15-audit-app-evidence.py "$APP" --source-commit "$GITHUB_SHA" "${args[@]}" --output-dir Build/WorldInteractionEvidence/ActualAppEvidence
       - name: Preserve actual world interaction evidence
         if: always()
         run: |
