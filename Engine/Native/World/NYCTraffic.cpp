@@ -221,6 +221,18 @@ struct NYCTraffic {
         const double enter=(-b-std::sqrt(disc))/a;
         return enter<=1?std::max(0.0,enter-.02/std::sqrt(a)):1.0;
     }
+    // The connector is traversed as a polyline, so its clearance must
+    // cover the entire closed segment, not just its sampled endpoints.
+    // Use squared distances in double precision; degenerate segments
+    // reduce to a point. Tangency preserves the existing strict boundary.
+    static bool segmentOverlapsCircle(double ax,double az,double bx,double bz,
+                                      double cx,double cz,double radius){
+        const double dx=bx-ax,dz=bz-az,lengthSquared=dx*dx+dz*dz;
+        const double t=lengthSquared>0
+            ?std::clamp(((cx-ax)*dx+(cz-az)*dz)/lengthSquared,0.0,1.0):0.0;
+        const double ox=ax+dx*t-cx,oz=az+dz*t-cz;
+        return ox*ox+oz*oz<radius*radius;
+    }
     // A legacy same-lane overlap at the stop line can block every
     // connector even though one actor could safely move away. Only the
     // longitudinal leader may recover, from an exactly matching authored
@@ -495,7 +507,9 @@ struct NYCTraffic {
                         if(separatesFromStoppedFollower(c,o,curve,separation))continue;
                         auto p=pose(o);
                         for(int a=1;a<=16;++a){
-                            if(std::hypot(p.x-curve.xs[a],p.z-curve.zs[a])<separation){clear=false;break;}
+                            if(segmentOverlapsCircle(curve.xs[a-1],curve.zs[a-1],
+                                                     curve.xs[a],curve.zs[a],
+                                                     p.x,p.z,separation)){clear=false;break;}
                         }
                         if(!clear)break;
                     }

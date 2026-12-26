@@ -132,6 +132,64 @@ void verifyConnectorYield(){
     assert(busRow.link==0&&busRow.id==12&&busRow.speed<=2.5&&busRow.progress<=.25);
     std::cout<<"V15_CONNECTOR_YIELD PASS fixtures="<<fixtureCount<<" arcSweep=true replay=true resume=true\n";
 }
+
+// The connector has 10 m sample spacing, wider than the diameter of a
+// sedan's conservative traffic radius. A vehicle at a segment midpoint
+// must block acquisition even when every sampled endpoint is clear.
+void verifyConnectorSweptTrafficAdmission(){
+    for(bool reversed:{false,true}){
+        for(double offset:{5.0,15.0,25.0,45.0,85.0,125.0}){
+            const float sign=reversed?-1.f:1.f;
+            const NYCLane lanes[]={{-40*sign,0,sign,0,40},
+                {160*sign,0,sign,0,40},{float(offset)*sign,0,0,1,30}};
+            const NYCLaneLink link{0,1,0,0,160.f/3*sign,0,320.f/3*sign,0,160*sign,0};
+            TrafficOwner traffic(nyc_traffic_create(lanes,3),nyc_traffic_destroy);
+            assert(traffic&&nyc_traffic_set_links(traffic.get(),&link,1));
+            const NYCTrafficCheckpointMeta meta{0,0,0,3,0,2};
+            const NYCTrafficCheckpointCar saved[]={{0,1,0,0,-1,40,0,0},{1,2,2,0,-1,0,0,0}};
+            assert(nyc_traffic_restore(traffic.get(),&meta,saved,2));
+            nyc_traffic_step(traffic.get(),80*sign,0,.1);
+            NYCTrafficCheckpointMeta captured{};
+            NYCTrafficCheckpointCar rows[NYC_TRAFFIC_CAPACITY]{};
+            assert(nyc_traffic_capture(traffic.get(),&captured,rows,NYC_TRAFFIC_CAPACITY)==2);
+            assert(rows[0].id==1&&rows[0].link==-1&&rows[0].s==40);
+            assert(rows[1].id==2&&rows[1].s>0);
+            // The blocking actor moves normally away; the first actor then
+            // acquires and completes the connector without an identity reset.
+            bool admitted=false,completed=false;
+            for(int i=0;i<650;++i){
+                nyc_traffic_step(traffic.get(),80*sign,0,.1);
+                assert(nyc_traffic_capture(traffic.get(),&captured,rows,NYC_TRAFFIC_CAPACITY)==2);
+                assert(rows[0].id==1&&rows[1].id==2);
+                NYCTrafficPose poses[NYC_TRAFFIC_CAPACITY]{};
+                assert(nyc_traffic_copy(traffic.get(),poses,NYC_TRAFFIC_CAPACITY)==2);
+                assert(std::hypot(poses[0].x-poses[1].x,poses[0].z-poses[1].z)>=4.4-1e-5);
+                if(rows[0].link==0){admitted=true;assert(rows[1].s>=4.4-1e-6);}
+                if(rows[0].lane==1){completed=true;break;}
+            }
+            assert(admitted&&completed&&nyc_traffic_completed_turns(traffic.get())==1);
+        }
+    }
+    // A near miss is not a block. The precise swept segment check
+    // must not substitute the larger connector AABB for vehicle clearance.
+    for(float lateral:{4.41f,6.f,12.f}){
+        const NYCLane lanes[]={{-40,0,1,0,40},{160,0,1,0,40},{5,lateral,0,1,30}};
+        const NYCLaneLink link{0,1,0,0,160.f/3,0,320.f/3,0,160,0};
+        TrafficOwner traffic(nyc_traffic_create(lanes,3),nyc_traffic_destroy);
+        assert(traffic&&nyc_traffic_set_links(traffic.get(),&link,1));
+        const NYCTrafficCheckpointMeta meta{0,0,0,3,0,2};
+        const NYCTrafficCheckpointCar saved[]={{0,1,0,0,-1,40,0,0},{1,2,2,0,-1,0,0,0}};
+        assert(nyc_traffic_restore(traffic.get(),&meta,saved,2));
+        nyc_traffic_step(traffic.get(),80,0,.1);
+        NYCTrafficCheckpointMeta captured{};
+        NYCTrafficCheckpointCar rows[NYC_TRAFFIC_CAPACITY]{};
+        assert(nyc_traffic_capture(traffic.get(),&captured,rows,NYC_TRAFFIC_CAPACITY)==2);
+        assert(rows[0].id==1&&rows[0].link==0);
+        assert(rows[1].id==2&&rows[1].s>0);
+    }
+    std::cout<<"V15_CONNECTOR_SWEPT_TRAFFIC_ADMISSION PASS blocked=12 nearMiss=3 normalResume=true\n";
+}
+
 void verifyConnectorFollowing(){
     const BendFixture bend;
     auto traffic=bend.make();
@@ -300,7 +358,7 @@ void verifyCrossingAnticipation(){
 }
 }
 int main(){
-    verifyConnectorYield();verifyConnectorFollowing();verifyCrossingAnticipation();verifyCoincidentQueueRecovery();verifyCoincidentStopLineRecovery();
+    verifyConnectorYield();verifyConnectorSweptTrafficAdmission();verifyConnectorFollowing();verifyCrossingAnticipation();verifyCoincidentQueueRecovery();verifyCoincidentStopLineRecovery();
     const NYCLane lanes[]={{-150,10,1,0,300},{-150,30,1,0,300},{850,10,1,0,300}};
     auto*t=nyc_traffic_create(lanes,3);assert(t);
     NYCTrafficPose poses[NYC_TRAFFIC_CAPACITY];

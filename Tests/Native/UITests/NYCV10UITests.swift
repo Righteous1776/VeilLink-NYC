@@ -303,7 +303,9 @@ final class NYCV10UITests:XCTestCase {
         let indoor=NSPredicate{_,_ in room.exists && room.label=="CITY PAVILION" && interact.label=="Return outdoors"}
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:indoor,object:nil)],timeout:12),.completed,"Actual indoor GPU receipt did not publish")
         let wheel=app.buttons["nyc.control.vehicleWheel"]
-        XCTAssertFalse(wheel.exists, "The vehicle wheel must be unavailable indoors")
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate{_,_ in
+            !wheel.exists
+        },object:nil)],timeout:8),.completed,"The vehicle wheel must be unavailable indoors")
         XCTAssertTrue(app.staticTexts["nyc.interior.progress"].exists)
         let pavilionMap=app.descendants(matching:.any)["nyc.interior.map"]
         XCTAssertTrue(pavilionMap.exists)
@@ -323,7 +325,9 @@ final class NYCV10UITests:XCTestCase {
         requireCheckpoint(room:"0",after:previousSession,restored:true,view:"1P")
         requireAnchor(fields(),"Restored pavilion")
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:indoor,object:nil)],timeout:20),.completed,"Restored indoor GPU receipt did not publish")
-        XCTAssertFalse(wheel.exists, "The restored interior must keep the vehicle wheel unavailable")
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate{_,_ in
+            !wheel.exists
+        },object:nil)],timeout:8),.completed,"The restored interior must keep the vehicle wheel unavailable")
         interact.tap()
         let returned=NSPredicate{_,_ in room.exists && room.label=="PEDESTRIAN" && interact.label=="Enter city pavilion"}
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:returned,object:nil)],timeout:12),.completed,"Return clearance or exterior receipt failed")

@@ -218,13 +218,14 @@ struct V15RideHoldButton:UIViewRepresentable{
         var action:(Event)->Void
         var origin=CGPoint.zero
         var active=false
+        var enabled=false
         init(_ action:@escaping(Event)->Void){self.action=action}
         func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRecognizeSimultaneouslyWith otherGestureRecognizer:UIGestureRecognizer)->Bool{
             // Permit the outer touch-ownership observer, not a second vehicle action.
             gestureRecognizer is UILongPressGestureRecognizer
         }
         @objc func held(_ g:UILongPressGestureRecognizer){
-            guard let view=g.view else{return}
+            guard enabled,let view=g.view else{return}
             let p=g.location(in:view)
             switch g.state{
             case .began:
@@ -243,8 +244,6 @@ struct V15RideHoldButton:UIViewRepresentable{
     func makeUIView(context:Context)->UIView{
         let view=UIView()
         view.backgroundColor = .clear
-        view.isAccessibilityElement=true
-        view.accessibilityTraits = .button
         view.accessibilityIdentifier="nyc.control.vehicleWheel"
         let gesture=UILongPressGestureRecognizer(target:context.coordinator,action:#selector(Coordinator.held(_:)))
         gesture.minimumPressDuration=V15RideHold.delay
@@ -253,17 +252,38 @@ struct V15RideHoldButton:UIViewRepresentable{
         gesture.delegate=context.coordinator
         gesture.cancelsTouchesInView=true
         view.addGestureRecognizer(gesture)
+        applyAvailability(to:view,coordinator:context.coordinator)
         return view
     }
     func updateUIView(_ view:UIView,context:Context){
         context.coordinator.action=action
+        applyAvailability(to:view,coordinator:context.coordinator)
+    }
+    // A UIKit accessibility element does not necessarily inherit the
+    // SwiftUI wrapper's accessibilityHidden modifier. Apply the very same
+    // availability contract to the actual UIKit element and recognizer.
+    // Keeping the view mounted preserves an eligible hold/slide gesture.
+    private func applyAvailability(to view:UIView,coordinator:Coordinator){
+        coordinator.enabled=enabled
+        // The owning screen closes the wheel on loss of eligibility.
+        // Clear recognizer state before disabling it so a synchronous
+        // UIKit cancellation cannot publish a stale selection or reset
+        // SwiftUI state from inside updateUIView.
+        if !enabled{coordinator.active=false}
+        for gesture in view.gestureRecognizers ?? [] where gesture.isEnabled != enabled{
+            gesture.isEnabled=enabled
+        }
+        view.isHidden = !enabled
+        view.isUserInteractionEnabled=enabled
+        view.isAccessibilityElement=enabled
+        view.accessibilityElementsHidden = !enabled
+        view.accessibilityTraits=enabled ? .button:[.button,.notEnabled]
         view.accessibilityLabel=chinese ? "长按选择载具":"Hold to select vehicle"
         view.accessibilityHint=chinese ? "按住后移动手指，松开确认":"Hold, slide, release"
-        view.isUserInteractionEnabled=enabled
-        view.accessibilityTraits=enabled ? .button:[.button,.notEnabled]
     }
     static func dismantleUIView(_ uiView:UIView,coordinator:Coordinator){
         // The owner closes the wheel on context/lifecycle changes.
+        coordinator.enabled=false
         coordinator.active=false
     }
 }
