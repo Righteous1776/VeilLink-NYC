@@ -3,6 +3,29 @@ import CoreGraphics
 
 // Exercises actual accessibility controls in NativeRC, not direct model calls.
 final class NYCV10UITests:XCTestCase {
+    private func revealInSettings(_ element: XCUIElement, scroll: XCUIElement) {
+        for _ in 0..<12 {
+            let viewport = scroll.frame
+            let frame = element.exists ? element.frame : .null
+            let target = !frame.isEmpty && frame.midY.isFinite ? frame : .null
+            let safeViewport = viewport.insetBy(dx: 0, dy: 12)
+            if !target.isNull, safeViewport.contains(CGPoint(x: target.midX, y: target.midY)),
+               element.isHittable {
+                return
+            }
+            let centerDelta = target.isNull ? viewport.height : target.midY - viewport.midY
+            let travel = min(viewport.height * 0.45, max(40, abs(centerDelta)))
+            // The settings list keeps a clear trailing gutter so this pan
+            // cannot be intercepted by a Slider, Toggle or segmented picker.
+            let anchor = scroll.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            let start = anchor.withOffset(CGVector(dx: -8, dy: centerDelta >= 0 ? travel / 2 : -travel / 2))
+            let end = anchor.withOffset(CGVector(dx: -8, dy: centerDelta >= 0 ? -travel / 2 : travel / 2))
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssertTrue(element.exists && element.isHittable && scroll.frame.intersects(element.frame),
+                      "Settings item did not enter the viewport: " + element.debugDescription)
+    }
+
     func testV14SettingsLanguageAndAudioControls(){
         continueAfterFailure=false
         let app=XCUIApplication()
@@ -28,26 +51,6 @@ final class NYCV10UITests:XCTestCase {
         let scroll=app.scrollViews["nyc.settings.scroll"]
         XCTAssertTrue(scroll.waitForExistence(timeout:8),app.debugDescription)
         let chinese=app.buttons["nyc.settings.language.simplifiedChinese"],english=app.buttons["nyc.settings.language.english"]
-        // Locate the real control using the current scroll viewport. A long
-        // inertial swipe can overshoot a 31pt segment on a landscape phone.
-        func reveal(_ element:XCUIElement,up:Bool=true){
-            for _ in 0..<20{
-                let viewport=scroll.frame
-                var forward=up,travel:CGFloat=0.30
-                if element.exists{
-                    let target=element.frame
-                    if !target.isEmpty && !target.isNull && target.midY.isFinite{
-                        if viewport.insetBy(dx:0,dy:5).contains(CGPoint(x:target.midX,y:target.midY)) && element.isHittable{return}
-                        forward=target.midY>viewport.midY
-                        travel=min(0.30,max(0.08,abs(target.midY-viewport.midY)/max(1,viewport.height)))
-                    }
-                }
-                let start=scroll.coordinate(withNormalizedOffset:CGVector(dx:0.08,dy:forward ? 0.66:0.34))
-                let end=scroll.coordinate(withNormalizedOffset:CGVector(dx:0.08,dy:forward ? 0.66-travel:0.34+travel))
-                start.press(forDuration:0.1,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:0.2)
-            }
-            XCTAssertTrue(element.exists && scroll.frame.intersects(element.frame) && element.isHittable,app.debugDescription)
-        }
         XCTAssertTrue(chinese.waitForExistence(timeout:8) && chinese.isHittable,app.debugDescription)
         XCTAssertGreaterThanOrEqual(chinese.frame.height,44)
         XCTAssertGreaterThanOrEqual(english.frame.height,44)
@@ -60,14 +63,24 @@ final class NYCV10UITests:XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"label CONTAINS %@","设置"),object:title)],timeout:8),.completed,app.debugDescription)
         // Verify real persistent language/audio controls, not a mock screen.
         let music=app.switches["nyc.settings.music"]
-        reveal(music)
+        revealInSettings(music, scroll:scroll)
         let initial=music.value as? String
         XCTAssertNotNil(initial);music.coordinate(withNormalizedOffset:CGVector(dx:0.92,dy:0.5)).tap()
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate{_,_ in (music.value as? String) != initial},object:nil)],timeout:8),.completed)
         music.coordinate(withNormalizedOffset:CGVector(dx:0.92,dy:0.5)).tap()
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate{_,_ in (music.value as? String) == initial},object:nil)],timeout:8),.completed)
         let effects=app.sliders["nyc.settings.effectsVolume"],volume=app.sliders["nyc.settings.musicVolume"]
-        reveal(effects);reveal(volume)
+        revealInSettings(effects, scroll:scroll)
+        revealInSettings(volume, scroll:scroll)
+        guard let originalVolume=volume.value as? String,
+              let percent=Int(originalVolume.compactMap { $0.wholeNumberValue }.map { String($0) }.joined()),
+              (0...100).contains(percent) else{
+            XCTFail("Missing numeric music volume")
+            return
+        }
+        volume.adjust(toNormalizedSliderPosition:percent<50 ? 0.75:0.25)
+        XCTAssertNotEqual(volume.value as? String,originalVolume)
+        volume.adjust(toNormalizedSliderPosition:Double(percent)/100)
         XCTAssertTrue(english.exists && english.isHittable,app.debugDescription)
         XCTAssertTrue(app.descendants(matching:.any)["nyc.settings.paint"].exists)
         english.tap()
@@ -289,7 +302,8 @@ final class NYCV10UITests:XCTestCase {
         interact.tap()
         let indoor=NSPredicate{_,_ in room.exists && room.label=="CITY PAVILION" && interact.label=="Return outdoors"}
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:indoor,object:nil)],timeout:12),.completed,"Actual indoor GPU receipt did not publish")
-        XCTAssertFalse(app.buttons["nyc.mode.sedan"].isEnabled)
+        let wheel=app.buttons["nyc.control.vehicleWheel"]
+        XCTAssertFalse(wheel.exists, "The vehicle wheel must be unavailable indoors")
         XCTAssertTrue(app.staticTexts["nyc.interior.progress"].exists)
         let pavilionMap=app.descendants(matching:.any)["nyc.interior.map"]
         XCTAssertTrue(pavilionMap.exists)
@@ -299,18 +313,23 @@ final class NYCV10UITests:XCTestCase {
         guard let previousSession=fields()["session"] else{XCTFail("Missing indoor owner identity");return}
         let settings=app.buttons["nyc.settings"]
         XCTAssertTrue(settings.isHittable);settings.tap()
-        let resume=app.buttons["Resume saved observer"]
-        XCTAssertTrue(resume.waitForExistence(timeout:8));XCTAssertTrue(resume.isEnabled);resume.tap()
+        let resume=app.buttons["nyc.settings.resumeObserver"]
+        let settingsScroll=app.scrollViews["nyc.settings.scroll"]
+        XCTAssertTrue(settingsScroll.waitForExistence(timeout:8))
+        revealInSettings(resume, scroll:settingsScroll)
+        XCTAssertTrue(resume.isEnabled);resume.tap()
         // The old owner must retire; the new owner must restore native motion
         // and the indoor state, then produce a new qualified GPU+disk receipt.
         requireCheckpoint(room:"0",after:previousSession,restored:true,view:"1P")
         requireAnchor(fields(),"Restored pavilion")
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:indoor,object:nil)],timeout:20),.completed,"Restored indoor GPU receipt did not publish")
-        XCTAssertFalse(app.buttons["nyc.mode.sedan"].isEnabled)
+        XCTAssertFalse(wheel.exists, "The restored interior must keep the vehicle wheel unavailable")
         interact.tap()
         let returned=NSPredicate{_,_ in room.exists && room.label=="PEDESTRIAN" && interact.label=="Enter city pavilion"}
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:returned,object:nil)],timeout:12),.completed,"Return clearance or exterior receipt failed")
-        XCTAssertTrue(app.buttons["nyc.mode.sedan"].isEnabled)
+        let wheelReady=NSPredicate{_,_ in wheel.exists && wheel.isEnabled && wheel.isHittable}
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:wheelReady,object:nil)],timeout:12),
+                       .completed,"The exterior must restore the actual vehicle wheel")
         XCTAssertFalse(pavilionMap.exists)
         XCTAssertTrue(app.buttons["nyc.map.minimap"].exists)
         requireCheckpoint(room:"outdoor",view:"1P")

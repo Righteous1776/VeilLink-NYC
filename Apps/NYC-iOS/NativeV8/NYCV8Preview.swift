@@ -2054,6 +2054,7 @@ private struct NYCV8SessionScreen: View {
                            y:layout.rideButtonCenter(width:geometry.size.width,height:geometry.size.height).y)
                  .opacity(wheelEligible ? 1:0)
                  .allowsHitTesting(wheelEligible)
+                 .accessibilityHidden(!wheelEligible)
                  .zIndex(21)
             }
         }
@@ -2536,6 +2537,7 @@ private struct NYCV8SessionScreen: View {
                         settingsAction("Resume saved observer",icon:"arrow.clockwise"){
                             settingsOpen=false;resetInput(cancel:true);model.requestRestart(resume:true,perform:restart)
                         }.disabled(model.retiring || !NYCV8PreviewModel.hasSavedObserver())
+                         .accessibilityIdentifier("nyc.settings.resumeObserver")
                         settingsAction("Restart from origin",icon:"location"){
                             settingsOpen=false;resetInput(cancel:true);model.requestRestart(resume:false,perform:restart)
                         }.disabled(model.retiring)
@@ -2600,6 +2602,10 @@ private struct NYCV8SessionScreen: View {
                         }
                         }
                     }
+                    .frame(maxWidth:.infinity,alignment:.leading)
+                    // Keep a real scroll drag area beside full-width controls.
+                    .padding(.trailing,16)
+                    .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("nyc.settings.scroll")
                 .onChange(of:controllerMenuItem){index in
