@@ -265,6 +265,7 @@ final class V8RuntimeJournal {
         var startupPresentation:StartupFrameRecord?=nil
         var startupGPUCompletion:StartupFrameRecord?=nil
         var presentationHealth:V15PresentationHealth.Snapshot?=nil
+        var sourceCommit:String?=nil
     }
     /// Encoded geometry from this command, never a CPU-only readiness claim.
     /// Counts certify geometry submission/completion, not pixel visibility.
@@ -309,7 +310,14 @@ final class V8RuntimeJournal {
     private let lock=NSLock()
     private let start=ProcessInfo.processInfo.systemUptime
     let session:String
-    init(session:String=UUID().uuidString){self.session=session}
+    private let sourceCommit:String?
+    init(session:String=UUID().uuidString,sourceCommit:String?=nil){
+        self.session=session
+        self.sourceCommit=sourceCommit.flatMap{Self.validSourceCommit($0) ? $0:nil}
+    }
+    static func validSourceCommit(_ value:String)->Bool{
+        value.utf8.count==40 && value.utf8.allSatisfy{(48...57).contains($0)||(97...102).contains($0)}
+    }
     private var phase:Phase = .boot
     private var beforeSuspend:Phase = .boot
     private var firstFrameMS:Int?
@@ -723,7 +731,7 @@ final class V8RuntimeJournal {
     func diagnosticSnapshot()->Diagnostics {
         lock.lock();defer{lock.unlock()}
         return .init(schema:3,session:session,epoch:epoch,normal:normal,critical:critical,firstFault:firstFault,
-                     droppedNormal:droppedNormal,droppedCritical:droppedCritical,staleCallbacks:staleCallbacks,gpuOutstanding:outstanding.count,resources:resources.snapshot(),simulationHeartbeat:simulationHeartbeat,simulationFreezeEpoch:simulationFreezeEpoch,renderProofEpoch:renderProofEpoch,pendingFreezeEpoch:pendingFreezeEpoch,retirement:retirementStatusLocked(),lastSceneEvidence:lastSceneEvidence,lastSceneReceipt:lastSceneReceipt,startupPresentation:startupPresentation,startupGPUCompletion:startupGPUCompletion,presentationHealth:presentationHealth?.epoch==epoch ? presentationHealth?.snapshot:nil)
+                     droppedNormal:droppedNormal,droppedCritical:droppedCritical,staleCallbacks:staleCallbacks,gpuOutstanding:outstanding.count,resources:resources.snapshot(),simulationHeartbeat:simulationHeartbeat,simulationFreezeEpoch:simulationFreezeEpoch,renderProofEpoch:renderProofEpoch,pendingFreezeEpoch:pendingFreezeEpoch,retirement:retirementStatusLocked(),lastSceneEvidence:lastSceneEvidence,lastSceneReceipt:lastSceneReceipt,startupPresentation:startupPresentation,startupGPUCompletion:startupGPUCompletion,presentationHealth:presentationHealth?.epoch==epoch ? presentationHealth?.snapshot:nil,sourceCommit:sourceCommit)
     }
     func scope()->UInt64 {lock.lock();defer{lock.unlock()};return epoch}
     func accepts(_ value:UInt64)->Bool {
@@ -1249,10 +1257,15 @@ enum V15DiagnosticSegments {
         next.session==old.session &&
         (next.epoch>old.epoch || (next.epoch==old.epoch && sequence(next)>=sequence(old)))
     }
+    private static func compatibleSource(_ a:Snapshot,_ b:Snapshot)->Bool{
+        a.sourceCommit==nil || b.sourceCommit==nil || a.sourceCommit==b.sourceCommit
+    }
     /// Keep event ordering independent of the exact-epoch frame summary.
     static func merge(_ next:Snapshot,with old:Snapshot)->Snapshot {
         guard identity(next)==identity(old) else{return next}
+        guard compatibleSource(next,old) else{return old}
         var selected=newer(next,than:old) ? next:old
+        selected.sourceCommit=old.sourceCommit ?? next.sourceCommit
         selected.startupPresentation=old.startupPresentation ?? next.startupPresentation
         selected.startupGPUCompletion=old.startupGPUCompletion ?? next.startupGPUCompletion
         let prior=old.frameEvidence.flatMap{$0.epoch==old.epoch ? $0:nil}
@@ -1273,6 +1286,8 @@ enum V15DiagnosticSegments {
     /// session. Bounded backlog independent of disk speed.
     static func enqueue(_ snapshot:Snapshot,into pending:inout [Snapshot]){
         guard UUID(uuidString:snapshot.session) != nil,
+              snapshot.sourceCommit.map(V8RuntimeJournal.validSourceCommit) ?? true,
+              !pending.contains(where:{$0.session==snapshot.session && !compatibleSource($0,snapshot)}),
               snapshot.frameEvidence.map({$0.epoch==snapshot.epoch}) ?? true,
               snapshot.presentationHealth.map({$0.epoch==snapshot.epoch && $0.valid}) ?? true else{return}
         if let index=pending.firstIndex(where:{identity($0)==identity(snapshot)}){
@@ -1303,7 +1318,8 @@ enum V15DiagnosticSegments {
         let data=try Data(contentsOf:url)
         guard data.count<=byteLimit else{throw CocoaError(.fileReadCorruptFile)}
         let snapshot=try JSONDecoder().decode(Snapshot.self,from:data)
-        guard snapshot.frameEvidence.map({$0.epoch==snapshot.epoch}) ?? true,
+        guard snapshot.sourceCommit.map(V8RuntimeJournal.validSourceCommit) ?? true,
+              snapshot.frameEvidence.map({$0.epoch==snapshot.epoch}) ?? true,
               snapshot.presentationHealth.map({$0.epoch==snapshot.epoch && $0.valid}) ?? true else{throw CocoaError(.fileReadCorruptFile)}
         return (snapshot,data)
     }
@@ -1343,6 +1359,7 @@ enum V15DiagnosticSegments {
         var rebuiltLatest=0
         var rebuiltSegments=0
         var reconciledCopies=0
+        var conflictingSourceSessions:Int?=nil
     }
     /// Run once on the archive worker before the new session is written.
     /// A crash after the segment rename but before the latest projection
@@ -1364,17 +1381,23 @@ enum V15DiagnosticSegments {
             var epochs=[UInt64:Snapshot]()
             var validLatest:Snapshot?
             var validSegments=[UInt64:Snapshot]()
+            var builds=Set<String>()
             for url in urls.sorted(by:{$0.lastPathComponent<$1.lastPathComponent}){
                 do{
                     guard let value=try read(url),value.session==session,
                           parseSegment(url).map({$0.epoch==value.epoch}) ?? true
                     else{throw CocoaError(.fileReadCorruptFile)}
                     report.validFiles+=1
+                    if let source=value.sourceCommit{builds.insert(source)}
                     if let id=parseSegment(url){validSegments[id.epoch]=value}
                     else{validLatest=value}
                     if let prior=epochs[value.epoch]{epochs[value.epoch]=merge(value,with:prior)}
                     else{epochs[value.epoch]=value}
                 }catch{report.corruptFiles+=1}
+            }
+            if builds.count>1 {
+                report.conflictingSourceSessions=(report.conflictingSourceSessions ?? 0)+1
+                continue
             }
             guard let newest=epochs.keys.max(),let value=epochs[newest] else{continue}
             let latest=folder.appendingPathComponent(session+".json")
@@ -1565,18 +1588,19 @@ enum V15DiagnosticSegments {
         try fm.createDirectory(at:folder,withIntermediateDirectories:true)
         let latest=folder.appendingPathComponent(snapshot.session+".json")
         let segment=folder.appendingPathComponent(snapshot.session+"."+String(snapshot.epoch)+".segment.json")
-        guard snapshot.frameEvidence.map({$0.epoch==snapshot.epoch}) ?? true,
+        guard snapshot.sourceCommit.map(V8RuntimeJournal.validSourceCommit) ?? true,
+              snapshot.frameEvidence.map({$0.epoch==snapshot.epoch}) ?? true,
               snapshot.presentationHealth.map({$0.epoch==snapshot.epoch && $0.valid}) ?? true else{throw CocoaError(.fileReadCorruptFile)}
         // Each file is atomic, not a two-file transaction. Reconcile
         // matching evidence from both copies on the next write.
         var retained=snapshot
         if let old=try read(segment){
-            guard identity(old)==identity(snapshot) else{throw CocoaError(.fileReadCorruptFile)}
+            guard identity(old)==identity(snapshot),compatibleSource(old,snapshot) else{throw CocoaError(.fileReadCorruptFile)}
             retained=merge(snapshot,with:old)
         }
         let previous=try read(latest)
         if let previous{
-            guard previous.session==snapshot.session else{throw CocoaError(.fileReadCorruptFile)}
+            guard previous.session==snapshot.session,compatibleSource(previous,retained) else{throw CocoaError(.fileReadCorruptFile)}
             if identity(previous)==identity(retained){retained=merge(retained,with:previous)}
         }
         try store(retained,to:segment)

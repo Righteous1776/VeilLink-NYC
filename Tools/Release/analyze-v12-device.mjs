@@ -17,9 +17,9 @@ function analyze(data, expectedSha) {
     const q=p=>{if(!h.count)return null;let n=0;for(let i=0;i<501;i++){n+=h.bins[i];if(n>=Math.ceil(p*h.count))return {ms:i/2,saturated:i===500}}};
     return {count:h.count,p50:q(.5),p95:q(.95),p99:q(.99),overflow:h.bins[500]};
   }
-  function renderPasses(d){
+  function renderPasses(d,limit=1024){
     const normal=d.normal??[];
-    assert(Array.isArray(normal)&&normal.length<=1024,"invalid render evidence ring");
+    assert(Array.isArray(normal)&&normal.length<=limit,"invalid render evidence ring");
     const samples=new Map();
     const timings=["gpuCommandMS","shadowCPUms","sceneCPUms","compositeCPUms"];
     const shadow=["shadowConsidered","shadowCulled","shadowDraws","shadowTriangles","shadowMass"];
@@ -72,6 +72,9 @@ function analyze(data, expectedSha) {
   function runtimeHealth(d){
     if(d==null)return null;
     assert(count(d.epoch),"invalid runtime diagnostic epoch");
+    const sourceCommit=d.sourceCommit??null;
+    assert(sourceCommit===null||(typeof sourceCommit==="string"&&/^[0-9a-f]{40}$/.test(sourceCommit)),
+      "invalid diagnostic source commit");
     const events=d.critical??[];
     assert(Array.isArray(events)&&events.length<=128,"invalid runtime critical events");
     let lastSequence=0;
@@ -112,7 +115,7 @@ function analyze(data, expectedSha) {
       drawablePresentation:startupFrame(d.startupPresentation)};
     const rendering=renderPasses(d);
     const h=d.presentationHealth;
-    if(h==null)return {epoch:d.epoch,firstFault:fault,startup,rendering,presentationHealth:null,displayState:"unknown",physicalDeviceCertified:false};
+    if(h==null)return {epoch:d.epoch,sourceCommit,firstFault:fault,startup,rendering,presentationHealth:null,displayState:"unknown",physicalDeviceCertified:false};
     const keys=["epoch","revision","registered","successfulGPU","observed","rejected","evicted","cancelled","episodes","recoveries","completedSincePresentation","pending"];
     assert(keys.every(k=>count(h[k]))&&h.epoch===d.epoch,"invalid presentation health counters or epoch");
     assert(h.successfulGPU<=h.registered&&h.observed<=h.registered&&h.evicted<=h.registered&&h.cancelled<=h.registered&&h.recoveries<=h.episodes&&h.completedSincePresentation<=h.successfulGPU&&h.pending<=64&&typeof h.gapActive==="boolean","invalid presentation health bounds");
@@ -120,9 +123,10 @@ function analyze(data, expectedSha) {
     assert(h.observed>0?(count(h.lastPresentedFrame)&&h.lastPresentedFrame>0&&finite(h.lastPresentationUptime)):(h.lastPresentedFrame==null&&h.lastPresentationUptime==null),"invalid last presentation receipt");
     assert(h.successfulGPU>0?finite(h.lastGPUCompletionUptime):h.lastGPUCompletionUptime==null,"invalid last GPU completion time");
     assert(relevant.filter(e=>e.kind==="presentationGap").length<=h.episodes&&relevant.filter(e=>e.kind==="presentationRecovered").length<=h.recoveries,"presentation events exceed lifetime counters");
-    return {epoch:d.epoch,firstFault:fault,startup,rendering,presentationHealth:{registered:h.registered,successfulGPU:h.successfulGPU,observed:h.observed,rejected:h.rejected,evicted:h.evicted,cancelled:h.cancelled,pending:h.pending,episodes:h.episodes,recoveries:h.recoveries,gapActive:h.gapActive,completedSincePresentation:h.completedSincePresentation,callbackCoverage:h.registered?h.observed/h.registered:null,lastPresentedFrame:h.lastPresentedFrame??null,events:relevant},displayState:"unknown",physicalDeviceCertified:false};
+    return {epoch:d.epoch,sourceCommit,firstFault:fault,startup,rendering,presentationHealth:{registered:h.registered,successfulGPU:h.successfulGPU,observed:h.observed,rejected:h.rejected,evicted:h.evicted,cancelled:h.cancelled,pending:h.pending,episodes:h.episodes,recoveries:h.recoveries,gapActive:h.gapActive,completedSincePresentation:h.completedSincePresentation,callbackCoverage:h.registered?h.observed/h.registered:null,lastPresentedFrame:h.lastPresentedFrame??null,events:relevant},displayState:"unknown",physicalDeviceCertified:false};
   }
   const liveness=runtimeHealth(data.diagnostics);
+  assert(liveness?.sourceCommit==null||liveness.sourceCommit===expectedSha,"active diagnostic source mismatch");
   // Historical diagnostic copies can span launches/builds and contain
   // overlapping rings. Count immutable event identities, never sum the
   // same snapshot's counters across latest/segment copies or across epochs.
@@ -162,7 +166,14 @@ function analyze(data, expectedSha) {
       assert(count(d.droppedNormal)&&count(d.droppedCritical)&&count(d.staleCallbacks),"invalid archive drop counters");
       const health=runtimeHealth(d);
       const key=c.session.toLowerCase();
-      const state=sessions.get(key)??{session:c.session,epochs:new Set(),copies:0,events:new Map(),unsequencedOccurrences:0,firstFault:null,firstFaultSequence:null,maxDroppedNormal:0,maxDroppedCritical:0,maxStaleCallbacks:0,epochHealth:new Map()};
+      const state=sessions.get(key)??{session:c.session,sourceCommit:null,sourceBoundCopies:0,epochs:new Set(),copies:0,events:new Map(),unsequencedOccurrences:0,firstFault:null,firstFaultSequence:null,maxDroppedNormal:0,maxDroppedCritical:0,maxStaleCallbacks:0,epochHealth:new Map()};
+      if(health.sourceCommit!==null){
+        assert(state.sourceCommit===null||state.sourceCommit===health.sourceCommit,"conflicting archive source attribution");
+        assert(data.diagnostics?.session?.toLowerCase()!==key||health.sourceCommit===expectedSha,
+          "active-session archive source mismatch");
+        state.sourceCommit=health.sourceCommit;
+        state.sourceBoundCopies++;
+      }
       state.copies++;state.epochs.add(c.epoch);
       state.maxDroppedNormal=Math.max(state.maxDroppedNormal,d.droppedNormal);
       state.maxDroppedCritical=Math.max(state.maxDroppedCritical,d.droppedCritical);
@@ -228,19 +239,30 @@ function analyze(data, expectedSha) {
       const sequences=[...state.events.keys()].sort((x,y)=>x-y);
       let internalUncoveredSequences=0;
       for(let i=1;i<sequences.length;i++)internalUncoveredSequences+=sequences[i]-sequences[i-1]-1;
-      return {session:state.session,copies:state.copies,epochs:[...state.epochs].sort((x,y)=>x-y),
+      const renderByEpoch=new Map();
+      for(const sequence of sequences){
+        const event=state.events.get(sequence);
+        if(event.epoch===null||!["v15RenderPass","v15RenderCulling","v15RenderMesh"].includes(event.kind)
+          ||!event.detail.startsWith("receipt="))continue;
+        if(!renderByEpoch.has(event.epoch))renderByEpoch.set(event.epoch,[]);
+        renderByEpoch.get(event.epoch).push(event);
+      }
+      return {session:state.session,sourceCommit:state.sourceCommit,sourceBoundCopies:state.sourceBoundCopies,
+        copies:state.copies,epochs:[...state.epochs].sort((x,y)=>x-y),
         distinctSequencedEvents:sequences.length,unsequencedOccurrences:state.unsequencedOccurrences,
         firstObservedSequence:sequences[0]??null,lastObservedSequence:sequences.at(-1)??null,
         internalUncoveredSequences,maxDroppedNormal:state.maxDroppedNormal,maxDroppedCritical:state.maxDroppedCritical,
         maxStaleCallbacks:state.maxStaleCallbacks,firstFault:state.firstFault,
         retainedPresentationEvents:sequences.filter(seq=>["presentationGap","presentationRecovered"].includes(state.events.get(seq).kind)).map(seq=>({sequence:seq,...state.events.get(seq)})),
-        presentationByEpoch:[...state.epochHealth.entries()].sort((x,y)=>x[0]-y[0]).map(([epoch,value])=>({epoch,...value}))};
+        presentationByEpoch:[...state.epochHealth.entries()].sort((x,y)=>x[0]-y[0]).map(([epoch,value])=>({epoch,...value})),
+        renderingByEpoch:[...renderByEpoch.entries()].sort((a,b)=>a[0]-b[0])
+          .map(([epoch,normal])=>renderPasses({epoch,normal},5*1024))};
     });
     return {scope:a.scope,completeRetainedInventory:complete,recognizedFiles:a.recognizedFiles,
       validCopies:a.copies.length,invalidOrOmittedCopies:a.issues.length+a.omittedByFileLimit,
       omittedByByteLimit:a.omittedByByteLimit,omittedByFileLimit:a.omittedByFileLimit,
       declaredPayloadBytes:payload,sourceChecksumStatus:"reported only; original source bytes not included",directoryError:a.directoryError??null,issues:a.issues,
-      sessions:rows,buildAttribution:"unknown for historical copies",lifetimeCoverageCertified:false,physicalDeviceCertified:false};
+      sessions:rows,buildAttribution:"recorded per copy when available",lifetimeCoverageCertified:false,physicalDeviceCertified:false};
   }
   const archive=retainedArchive(data.diagnosticsArchive);
   let prior=null,seconds=0,frames=0,tickSeconds=0,ticks=0,unmeasured=0,paused=0,epochChanges=0;
@@ -422,7 +444,8 @@ function selfTest(analyze){
   if(rendering.samples.length!==1||rendering.incompleteSamples!==1||rendering.samples[0].receipt!==10
     ||rendering.samples[0].gpuCommandMS!==null||rendering.samples[0].sceneCPUms!==2.5
     ||rendering.samples[0].meshFrustumTriangles!==28||rendering.gpuPassTimestampsAvailable)throw Error("render pass fixture mismatch");
-  passFrame.diagnostics.normal[2].detail=passFrame.diagnostics.normal[2].detail.replace("shadowDraws=4","shadowDraws=3");
+  const keptCulling=passFrame.diagnostics.normal[2];
+  passFrame.diagnostics.normal[2]={...keptCulling,detail:keptCulling.detail.replace("shadowDraws=4","shadowDraws=3")};
   let invalidPassRejected=false;
   try{analyze(passFrame,sha)}catch{invalidPassRejected=true}
   if(!invalidPassRejected)throw Error("inconsistent render counts accepted");
@@ -489,6 +512,22 @@ function selfTest(analyze){
   rolled.diagnosticsArchive.copies[1].sequence=32;
   const rolledResult=analyze(rolled,sha).retainedArchive.sessions[0];
   if(rolledResult.distinctSequencedEvents!==4||rolledResult.retainedPresentationEvents.length!==2||rolledResult.presentationByEpoch.length!==1)throw Error("archive ring rollover mismatch");
+  const divided=JSON.parse(JSON.stringify(archived));
+  const [left,right]=divided.diagnosticsArchive.copies;
+  const previousBuild="2".repeat(40);
+  left.snapshot.sourceCommit=previousBuild;
+  left.snapshot.normal.push({...passFrame.diagnostics.normal[1],sequence:33,elapsedMS:22000},
+    {...keptCulling,sequence:34,elapsedMS:22000});
+  right.snapshot.normal.push({...passFrame.diagnostics.normal[3],sequence:36,elapsedMS:35000});
+  right.sequence=36;
+  const restoredPass=analyze(divided,sha).retainedArchive.sessions[0];
+  if(restoredPass.sourceCommit!==previousBuild||restoredPass.sourceBoundCopies!==1||
+    restoredPass.renderingByEpoch[0].samples[0].receipt!==10||
+    restoredPass.renderingByEpoch[0].incompleteSamples!==0)throw Error("archive attribution or split pass mismatch");
+  right.snapshot.sourceCommit=sha;
+  let mixedSourceRejected=false;
+  try{analyze(divided,sha)}catch{mixedSourceRejected=true}
+  if(!mixedSourceRejected)throw Error("conflicting archived build accepted");
 
   const crcArchive=JSON.parse(JSON.stringify(archived));
   Object.assign(crcArchive.diagnosticsArchive.copies[0],{sourceCRC32:"cbf43926",sourceBytes:512,

@@ -198,7 +198,8 @@ final class NYCV8PreviewModel: ObservableObject {
         return V8ObserverCheckpoint.decode(UserDefaults.standard.data(forKey:checkpointKey))
     }
     init(checkpoint:V8ObserverCheckpoint?=nil,handoff:V12CheckpointStore.RecoveryHandoff?=nil) {
-        journal=V8RuntimeJournal(session:handoff?.successor ?? UUID().uuidString)
+        journal=V8RuntimeJournal(session:handoff?.successor ?? UUID().uuidString,
+                                 sourceCommit:Bundle.main.object(forInfoDictionaryKey:"NYCBuildCommit") as? String)
         if let handoff{
             // The store has already atomically assigned this fresh owner.
             self.checkpoint=handoff.record.state.observer

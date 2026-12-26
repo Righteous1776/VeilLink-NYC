@@ -1270,6 +1270,42 @@ do{
 }
 print("V15 DIAGNOSTIC real segment persistence, stale snapshot rejection and bounded retention PASS")
 
+do {
+    let a=String(repeating:"1",count:40)
+    let b=String(repeating:"2",count:40)
+    let owner=V8RuntimeJournal(sourceCommit:a)
+    let known=owner.diagnosticSnapshot()
+    var legacy=known
+    legacy.sourceCommit=nil
+    let decoded=try JSONDecoder().decode(V8RuntimeJournal.Diagnostics.self,from:JSONEncoder().encode(legacy))
+    precondition(decoded.sourceCommit==nil)
+    precondition(V15DiagnosticSegments.merge(legacy,with:known).sourceCommit==a)
+    var conflicting=known
+    conflicting.sourceCommit=b
+    var pending=[known]
+    V15DiagnosticSegments.enqueue(conflicting,into:&pending)
+    precondition(pending.count==1 && pending[0].sourceCommit==a)
+    let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at:folder) }
+    try V15DiagnosticSegments.write(known,folder:folder)
+    do {
+        try V15DiagnosticSegments.write(conflicting,folder:folder)
+        fatalError("accepted another build for the same session")
+    } catch let error as CocoaError {
+        precondition(error.code == .fileReadCorruptFile)
+    }
+    let latest=folder.appendingPathComponent(owner.session+".json")
+    let segment=folder.appendingPathComponent(owner.session+".0.segment.json")
+    let bytes=try Data(contentsOf:latest)
+    let other=try JSONEncoder().encode(conflicting)
+    try other.write(to:segment,options:.atomic)
+    let recovery=try V15DiagnosticSegments.recover(folder:folder,preserving:owner.session)
+    precondition(recovery.conflictingSourceSessions==1 && recovery.reconciledCopies==0)
+    let afterLatest=try Data(contentsOf:latest),afterSegment=try Data(contentsOf:segment)
+    precondition(afterLatest==bytes && afterSegment==other)
+    print("V15_ARCHIVE_BUILD_BINDING PASS legacy decode, conflict rejection and no conflicting recovery write")
+}
+
 
 // Simulate both atomic copy interruption points and a fresh archive
 // process opening the same directory. No current-session write should
