@@ -600,43 +600,19 @@ final class V12ActorSimulation {
             if accepted != 0 && (assets.pedestrians?.crossingCount ?? 0)>0 {
                 preLeaseRetirements &+= UInt64(assets.pedestrians?.retireOutsideObserver(x:stats.x,z:stats.z) ?? 0)
             }
-            let entry:(V12PedestrianRoute)->Bool = {r in
-                nyc_traffic_try_crossing_entry(assets.traffic,r.ax,r.az,r.bx,r.bz) != 0
-            }
-            // Renew every active route as one transaction. A late conflict
-            // must not erase the previous lease set or leave a partial prefix.
             // Invalid obstacles never enter the lease transaction.
-            var crossingsAccepted=false
-            if accepted != 0{
-                let renewSegments:([V12PedestrianSimulation.CrossingSegment])->Bool = {segments in
-                    let corridors=segments.map{
-                        NYCTrafficCrossingSegment(ax:$0.ax,az:$0.az,bx:$0.bx,bz:$0.bz)
-                    }
-                    return corridors.withUnsafeBufferPointer{
-                        nyc_traffic_replace_crossings(assets.traffic,$0.baseAddress,UInt32($0.count)) != 0
-                    }
-                }
-                let renew:([V12PedestrianRoute])->Bool = {routes in
-                    renewSegments(routes.map{.init($0)})
-                }
-                crossingsAccepted=renew(assets.pedestrians?.activeCrossingRoutes ?? [])
-                if !crossingsAccepted,let pedestrians=assets.pedestrians{
-                    let recovery=pedestrians.recoverMixedCrossings(
-                        available:{r in nyc_traffic_crossing_available(assets.traffic,r.ax,r.az,r.bx,r.bz) != 0},
-                        curbClear:{x,z in nyc_traffic_curb_clear(assets.traffic,x,z) != 0},
-                        renew:renewSegments)
-                    if recovery.accepted{
-                        completedCrossingRecoveries &+= UInt64(recovery.corrected)
-                        if recovery.shortened{remainingCrossingRecoveries &+= 1}
-                        crossingsAccepted=true
-                    }
-                }
+            let recovery = accepted == 0 ? nil : V15ActorCrossings.renew(
+                traffic: assets.traffic, pedestrians: assets.pedestrians)
+            if let recovery, recovery.accepted {
+                completedCrossingRecoveries &+= UInt64(recovery.corrected)
+                if recovery.shortened { remainingCrossingRecoveries &+= 1 }
             }
-            if crossingsAccepted {
+            if recovery?.accepted == true {
                 nyc_traffic_set_target(assets.traffic,target)
                 previousPedestrians=Dictionary(uniqueKeysWithValues:pedestrianPoses.map{($0.id,$0)})
                 let parkedObstacles=obstacles.dropFirst(playerRadius>0 ? 1:0).map{V13PedestrianObstacle(x:Double($0.x),z:Double($0.z),radius:Double($0.radius))}
-                assets.pedestrians?.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius,hour:populationHour,rain:populationRain,parkedObstacles:parkedObstacles,reserveCrossing:entry)
+                assets.pedestrians?.advance(x:stats.x,z:stats.z,dt:quantum,target:pedestrianTarget,playerRadius:playerRadius,hour:populationHour,rain:populationRain,parkedObstacles:parkedObstacles,
+                    reserveCrossing:{ V15ActorCrossings.enter(traffic:assets.traffic,route:$0) })
                 nyc_traffic_step(assets.traffic,stats.x,stats.z,quantum)
                 _=actorClock.resolve(accepted:true)
                 stepped=true
