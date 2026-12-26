@@ -3,7 +3,7 @@
 
 Recompute the declared file-only ZIP model from the actual release-equivalent
 simulator app census. This is a reproducible estimate from exact pinned inputs,
-not an anti-upper-bound for arbitrary ZIP writers, not a final IPA measurement
+not an upper bound for arbitrary ZIP writers, not a final IPA measurement
 and not packaging or signing authorization.
 """
 from __future__ import annotations
@@ -87,7 +87,7 @@ def top_level_root(path):
     return path.split("/", 1)[0] if "/" in path else "(bundle-root)"
 
 
-def inspect(evidence_dir, source_commit):
+def inspect(evidence_dir, source_commit, package_inventory=None, require_tracked_world=False):
     require(isinstance(source_commit, str) and len(source_commit) == 40
             and all(ch in "0123456789abcdef" for ch in source_commit),
             "exact source commit required")
@@ -124,6 +124,41 @@ def inspect(evidence_dir, source_commit):
 
     census_sha = pin(census)
     provenance_sha = pin(provenance)
+    coverage = load_module("v15-resource-closure-model").coverage(
+        {row["path"]: row for row in census["files"]})
+    missing_lookup_families = [name for name, group in coverage.items() if not group["present"]]
+    inventory_matches = False
+    tracked_world_bound = False
+    if package_inventory is not None:
+        inventory = read_json(package_inventory)
+        app = inventory.get("appInventory", {})
+        package_checks = inventory.get("checks", {})
+        inventory_matches = (
+            inventory.get("schema") == "nyc-v15-package-input-inventory.v1"
+            and inventory.get("sourceCommit") == source_commit
+            and inventory.get("passed") is True
+            and inventory.get("actualIPA") is False
+            and inventory.get("releaseAccepted") is False
+            and app.get("censusSHA256") == census_sha
+            and app.get("provenanceSHA256") == provenance_sha
+            and app.get("memberIdentitySHA256") == joined.get("memberIdentitySHA256")
+            and app.get("modeledArchiveBytes") == census.get("modeledZIP", {}).get("archiveBytes")
+            and package_checks.get("actualAppMembership", {}).get("pass") is True
+        )
+        supplemental = package_checks.get("sameSourceSupplementalWorldMembership", {})
+        tracked_world_bound = (
+            inventory_matches and not missing_lookup_families
+            and supplemental.get("pass") is True
+            and supplemental.get("detail", {}).get("coverage") == coverage
+        )
+        check("exactAppPackageInventory", inventory_matches, {
+            "inventorySHA256": pin(inventory), "sourceCommit": inventory.get("sourceCommit"),
+        })
+    if require_tracked_world:
+        check("trackedWorldScope", tracked_world_bound, {
+            "missingLookupFamilies": missing_lookup_families,
+            "supplementalMembershipBound": tracked_world_bound,
+        })
     join_ok = False
     join_detail = {}
     try:
@@ -323,12 +358,24 @@ def inspect(evidence_dir, source_commit):
     })
 
     passed = all(row["pass"] for row in checks.values())
+    # Report a computed minimum for the measured scope only. Authorization
+    # and final release dependencies remain independent of this calculation.
+    minimum_ceiling = archive_bytes + 1 if isinstance(archive_bytes, int) and all(
+        row["pass"] for name, row in checks.items() if name != "target500MBCeilingAndDisposition"
+    ) else None
     return {
         "schema": SCHEMA,
         "gate": "S4",
         "sourceCommit": source_commit,
         "bundlePlatform": provenance.get("bundle", {}).get("platform"),
         "passed": passed,
+        "s4Accepted": False,
+        "inputCoverage": {
+            "sameAppInventoryBound": inventory_matches,
+            "trackedWorldMembershipBound": tracked_world_bound,
+            "missingLookupFamilies": missing_lookup_families,
+            "releaseInputClosureVerified": False,
+        },
         "scope": "measured prepack estimate from exact release-equivalent simulator app census under the declared file-only ZIP model; no packaging, IPA, signing, release acceptance or license closure",
         "targetBytes": TARGET_BYTES,
         "declaredMethod": method_fields,
@@ -339,6 +386,7 @@ def inspect(evidence_dir, source_commit):
             "modeledArchiveBytes": archive_bytes,
             "modeledMarginBytes": margin,
             "utilizationPercent": utilization,
+            "minimumExclusiveCeilingForMeasuredScopeBytes": minimum_ceiling,
             "modeledBelowTarget": isinstance(archive_bytes, int) and archive_bytes < TARGET_BYTES,
             **disposition,
             "finalArchiveMeasured": False,
@@ -383,9 +431,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app-evidence-dir", type=Path, required=True)
     parser.add_argument("--source-commit", required=True)
+    parser.add_argument("--package-inventory", type=Path)
+    parser.add_argument("--require-tracked-world", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    result = inspect(args.app_evidence_dir, args.source_commit)
+    result = inspect(args.app_evidence_dir, args.source_commit, args.package_inventory,
+                     args.require_tracked_world)
     with args.output.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, sort_keys=True, ensure_ascii=False, indent=2)
         stream.write("\n")
@@ -395,6 +446,8 @@ def main():
                       "modeledArchiveBytes": result["estimate"]["modeledArchiveBytes"],
                       "modeledMarginBytes": result["estimate"]["modeledMarginBytes"],
                       "targetDisposition": result["estimate"]["targetDisposition"],
+                      "trackedWorldMembershipBound": result["inputCoverage"]["trackedWorldMembershipBound"],
+                      "s4Accepted": result["s4Accepted"],
                       "actualIPA": result["actualIPA"]}, sort_keys=True))
     raise SystemExit(0 if result["passed"] else 1)
 

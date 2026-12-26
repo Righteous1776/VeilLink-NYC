@@ -105,6 +105,10 @@ class PrepackEstimateTests(unittest.TestCase):
         self.assertEqual(estimate["modeledMarginBytes"],
                          500_000_000 - estimate["modeledArchiveBytes"])
         self.assertTrue(estimate["modeledBelowTarget"])
+        self.assertEqual(estimate["minimumExclusiveCeilingForMeasuredScopeBytes"],
+                         estimate["modeledArchiveBytes"] + 1)
+        self.assertFalse(result["s4Accepted"])
+        self.assertFalse(result["inputCoverage"]["trackedWorldMembershipBound"])
         self.assertEqual(estimate["targetDisposition"],
                          "below-target-no-revised-ceiling-required")
         self.assertFalse(estimate["ownerApprovalRequiredForRevisedCeiling"])
@@ -115,6 +119,67 @@ class PrepackEstimateTests(unittest.TestCase):
         self.assertEqual(result["duplicates"]["groupCount"], 1)
         self.assertTrue(result["duplicates"]["allRetained"])
         self.assertEqual(result["estimate"]["modeledZIP"]["zip64"], False)
+
+    def test_binds_exact_package_inventory_without_promoting_partial_scope(self):
+        census = json.loads((self.fx.evidence / "base-size.json").read_bytes())
+        provenance = json.loads((self.fx.evidence / "base-provenance.json").read_bytes())
+        joined = json.loads((self.fx.evidence / "base-joined.json").read_bytes())
+        receipt = {
+            "schema": "nyc-v15-package-input-inventory.v1", "sourceCommit": SOURCE,
+            "passed": True, "actualIPA": False, "releaseAccepted": False,
+            "checks": {"actualAppMembership": {"pass": True}},
+            "appInventory": {
+                "censusSHA256": est.pin(census), "provenanceSHA256": est.pin(provenance),
+                "memberIdentitySHA256": joined["memberIdentitySHA256"],
+                "modeledArchiveBytes": census["modeledZIP"]["archiveBytes"],
+            },
+        }
+        path = self.fx.root / "package.json"
+        write(path, json.dumps(receipt))
+        result = est.inspect(self.fx.evidence, SOURCE, path)
+        self.assertTrue(result["inputCoverage"]["sameAppInventoryBound"])
+        self.assertTrue(result["passed"])
+        self.assertFalse(result["s4Accepted"])
+        self.assertFalse(est.inspect(self.fx.evidence, SOURCE, path, True)["passed"])
+        receipt["appInventory"]["censusSHA256"] = "0" * 64
+        write(path, json.dumps(receipt))
+        result = est.inspect(self.fx.evidence, SOURCE, path)
+        self.assertFalse(result["passed"])
+        self.assertIsNone(result["estimate"]["minimumExclusiveCeilingForMeasuredScopeBytes"])
+
+    def test_tracked_world_receipt_must_match_recomputed_lookup_coverage(self):
+        model = est.load_module("v15-resource-closure-model")
+        for group in model.LOOKUPS.values():
+            for name in group:
+                path = self.fx.app / "NativeWorld" / name
+                if name.endswith("/"):
+                    path /= "fixture.bin"
+                write(path, b"lookup fixture")
+        self.fx.write_evidence()
+        census = json.loads((self.fx.evidence / "base-size.json").read_bytes())
+        joined = json.loads((self.fx.evidence / "base-joined.json").read_bytes())
+        coverage = model.coverage({row["path"]: row for row in census["files"]})
+        receipt = {
+            "schema": "nyc-v15-package-input-inventory.v1", "sourceCommit": SOURCE,
+            "passed": True, "actualIPA": False, "releaseAccepted": False,
+            "checks": {
+                "actualAppMembership": {"pass": True},
+                "sameSourceSupplementalWorldMembership": {
+                    "pass": True, "detail": {"coverage": coverage},
+                },
+            },
+            "appInventory": {key: joined[key] for key in (
+                "censusSHA256", "provenanceSHA256", "memberIdentitySHA256", "modeledArchiveBytes")},
+        }
+        path = self.fx.root / "package.json"
+        write(path, json.dumps(receipt))
+        result = est.inspect(self.fx.evidence, SOURCE, path, True)
+        self.assertTrue(result["passed"])
+        self.assertTrue(result["inputCoverage"]["trackedWorldMembershipBound"])
+        self.assertFalse(result["s4Accepted"])
+        del coverage["v15-transport-import"]
+        write(path, json.dumps(receipt))
+        self.assertFalse(est.inspect(self.fx.evidence, SOURCE, path, True)["passed"])
 
     def test_above_target_requires_revised_ceiling_and_owner_approval(self):
         equal = est.disposition_for(500_000_000)

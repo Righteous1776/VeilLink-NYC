@@ -137,8 +137,10 @@ python3 Tools/CI/test-v15-road-runtime-staging.py 2>&1 | tee Build/ReadinessLogs
 python3 Tools/CI/test-v15-road-rebuild.py 2>&1 | tee Build/ReadinessLogs/road-rebuild-selftest.log
 python3 Tools/CI/test-v15-release-equivalent-regression.py 2>&1 | tee Build/ReadinessLogs/regression-tool-selftest.log
 world_inventory=()
+prepack_scope=()
 if [ -f Build/FullWorldEvidence/staged-world-members.json ]; then
   world_inventory+=(--world-staging Build/FullWorldEvidence/staged-world-members.json)
+  prepack_scope+=(--require-tracked-world)
   bash Tools/CI/check-v15-offline-world-bundle.sh "$APP" "$GITHUB_SHA" Build/FullWorldEvidence/offline-readback.json
 fi
 python3 Tools/CI/v15-package-input-inventory.py --repo . --app "$APP" \
@@ -147,7 +149,8 @@ python3 Tools/CI/v15-package-input-inventory.py --repo . --app "$APP" \
   --output Build/PackageInputInventory.json | tee Build/ReadinessLogs/package-input-inventory.log
 prepack_status=0
 python3 Tools/CI/v15-prepack-estimate.py --app-evidence-dir Build/ActualAppEvidence \
-  --source-commit "$GITHUB_SHA" --output Build/PrepackEstimate.json \
+  --source-commit "$GITHUB_SHA" --package-inventory Build/PackageInputInventory.json \
+  "${prepack_scope[@]}" --output Build/PrepackEstimate.json \
   | tee Build/ReadinessLogs/prepack-estimate.log || prepack_status=$?
 
 python3 Tools/CI/test-v15-preservation-audit.py | tee Build/ReadinessLogs/preservation-selftest.log
