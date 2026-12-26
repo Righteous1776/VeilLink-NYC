@@ -44,7 +44,7 @@ final class NYCV10UITests:XCTestCase {
                 }
                 let start=scroll.coordinate(withNormalizedOffset:CGVector(dx:0.08,dy:forward ? 0.66:0.34))
                 let end=scroll.coordinate(withNormalizedOffset:CGVector(dx:0.08,dy:forward ? 0.66-travel:0.34+travel))
-                start.press(forDuration:0.08,thenDragTo:end)
+                start.press(forDuration:0.1,thenDragTo:end,withVelocity:.slow,thenHoldForDuration:0.2)
             }
             XCTAssertTrue(element.exists && scroll.frame.intersects(element.frame) && element.isHittable,app.debugDescription)
         }
@@ -161,6 +161,25 @@ final class NYCV10UITests:XCTestCase {
         XCTAssertTrue(app.buttons["nyc.photo.export"].exists)
         app.buttons["nyc.photo.exit"].tap()
     }
+    private func selectWalkingFromBaseVehicleWheel(in app: XCUIApplication) {
+        let wheel = app.buttons["nyc.control.vehicleWheel"]
+        let ready = NSPredicate { _, _ in wheel.exists && wheel.isEnabled && wheel.isHittable }
+        guard XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 25) == .completed else {
+            XCTFail("Vehicle wheel never became ready: " + app.debugDescription)
+            return
+        }
+        // These launches do not opt into the authored road fleet. The base
+        // six-sector wheel places walking at six o'clock. Start above center
+        // to keep the downward slide on-screen by the bottom edge of the HUD.
+        let start = wheel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+        let end = start.withOffset(CGVector(dx: 0, dy: 28))
+        start.press(forDuration: 0.5, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.15)
+        let pedestrian = app.staticTexts["nyc.interior.room"]
+        let walking = NSPredicate { _, _ in pedestrian.exists && pedestrian.label == "PEDESTRIAN" }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: walking, object: nil)], timeout: 30),
+                       .completed, "Walking clearance required: " + app.debugDescription)
+    }
+
     func testV14AllAuthoredInteriorGPU(){
         continueAfterFailure=false
         let app=XCUIApplication()
@@ -169,9 +188,7 @@ final class NYCV10UITests:XCTestCase {
         app.launch()
         let phase=app.staticTexts["nyc.runtime.phase"]
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"label == %@ OR label == %@","RUNNING","FIRSTFRAME"),object:phase)],timeout:120),.completed)
-        let walk=app.buttons["nyc.mode.walk"]
-        XCTAssertTrue(walk.isHittable);walk.tap()
-        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate{_,_ in walk.value as? String == "Selected"},object:nil)],timeout:30),.completed)
+        selectWalkingFromBaseVehicleWheel(in:app)
         let interact=app.buttons["nyc.interior.interact"]
         XCTAssertTrue(interact.waitForExistence(timeout:10))
         interact.tap()
@@ -231,11 +248,7 @@ final class NYCV10UITests:XCTestCase {
         let phase=app.staticTexts["nyc.runtime.phase"]
         let running=NSPredicate(format:"label == %@ OR label == %@","RUNNING","FIRSTFRAME")
         expectation(for:running,evaluatedWith:phase);waitForExpectations(timeout:100)
-        let walk=app.buttons["nyc.mode.walk"]
-        XCTAssertTrue(walk.isHittable)
-        walk.tap()
-        let walking=NSPredicate{_,_ in walk.value as? String == "Selected"}
-        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:walking,object:nil)],timeout:25),.completed,"Walking clearance required: "+(walk.value as? String ?? "unknown"))
+        selectWalkingFromBaseVehicleWheel(in:app)
         let room=app.staticTexts["nyc.interior.room"]
         let interact=app.buttons["nyc.interior.interact"]
         XCTAssertTrue(interact.waitForExistence(timeout:8))
