@@ -17,7 +17,7 @@ def ring(points):return [coord(*p) for p in points]
 def polygon(rings):return {"type":"Polygon","coordinates":[ring(r) for r in rings]}
 def encode(j):return json.dumps(j,separators=(",",":")).encode()
 def row(ident,x=0,z=0):
-    return dict(source_id=str(ident),feat_code="300020",elevation="45.25",
+    return dict({":id":f"row-{ident:08d}"},source_id=str(ident),feat_code="3000",sub_code="300020",elevation="45.25",
                 the_geom={"type":"Point","coordinates":coord(x,z)})
 def metadata(ds,revision=100):
     return dict(id=ds.id,name="fixture-only",rowsUpdatedAt=revision,
@@ -61,23 +61,31 @@ class GeometryTests(unittest.TestCase):
         with self.assertRaises(ValueError):geometry({"type":"LineString","coordinates":[coord(0,0)]},"line")
     def test_feature_coding_and_order(self):
         ds=DATASETS["elevation"]
-        self.assertEqual(validate_rows([row(10),row(11)],ds,-1),(11,2))
-        with self.assertRaises(ValueError):validate_rows([row(10),row(10)],ds,-1)
-        r=row(10);r["feat_code"]=3020
-        with self.assertRaises(ValueError):validate_rows([r],ds,-1)
+        self.assertEqual(validate_rows([row(10),row(11)],ds,None),({"row-00000010","row-00000011"},2))
+        with self.assertRaises(ValueError):validate_rows([row(10),row(10)],ds,None)
+        r=row(10);r["sub_code"]=302000
+        with self.assertRaises(ValueError):validate_rows([r],ds,None)
     def test_query_is_bounded_and_lon_lat_order(self):
         box=wkt(rect(0,0,64,64));ds=DATASETS["elevation"]
         p=query_params(ds,box)
         self.assertIn("intersects(the_geom, 'POLYGON",p["$where"])
-        self.assertIn("feat_code in (300000,300020)",p["$where"])
+        self.assertIn("sub_code in (300000,300020)",p["$where"])
         self.assertEqual(p["$limit"],str(PAGE))
-        self.assertEqual(p["$order"],"source_id ASC")
+        self.assertEqual(p["$order"],":id ASC")
         self.assertEqual(query_params(ds,box,count=True)["$select"],"count(*) as count")
     def test_bridge_name_association(self):
         self.assertTrue(named_bridge("Verrazano-Narrows Bridge","verrazzano"))
         self.assertTrue(named_bridge("Brooklyn Bridge","brooklyn"))
         self.assertFalse(named_bridge("Brooklyn Queens Expressway","brooklyn"))
         self.assertFalse(named_bridge(None,"brooklyn"))
+    def test_publisher_id_is_not_unique(self):
+        ds=DATASETS["elevation"];a,b=row(1),row(2);a["source_id"]=b["source_id"]="0"
+        self.assertEqual(validate_rows([a,b],ds,None),({"row-00000001","row-00000002"},2))
+        self.assertEqual(validate_rows([b,a],ds,None),({"row-00000001","row-00000002"},2))
+        self.assertIn(":id,source_id,feat_code,sub_code",query_params(ds,wkt(rect(0,0,64,64)))["$select"])
+    def test_roadbed_subcode(self):
+        ds=DATASETS["roadbed"];r={":id":"row-a","source_id":"0","feat_code":"3500","sub_code":"350010","the_geom":polygon([rect(0,0,10,10)])}
+        self.assertEqual(validate_rows([r],ds,None),({"row-a"},5))
     def test_count_cap(self):
         self.assertEqual(count_value(b'[{"count":"2500"}]'),2500)
         for value in (2501,-1,1.2):
@@ -117,7 +125,7 @@ class ReplayTests(unittest.TestCase):
         acquire_query(self.root,self.key,self.kind,self.box,FixtureFetcher([row(1)]))
         with self.assertRaisesRegex(ValueError,"manifest identity"):
             verify_query(self.root,self.key,self.kind,wkt(rect(1,1,64,64)))
-    def test_duplicate_source_id_rejected(self):
+    def test_duplicate_system_id_rejected(self):
         with self.assertRaisesRegex(ValueError,"unique"):
             acquire_query(self.root,self.key,self.kind,self.box,FixtureFetcher([row(1),row(1)]))
 

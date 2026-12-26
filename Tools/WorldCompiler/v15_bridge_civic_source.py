@@ -33,7 +33,8 @@ FT=1200/3937
 M=(73845.537,-53872.251,-40967.61,-97106.601)
 ANCHOR=(-73.98185,40.75318)
 OFFSET=(-54.351,69.424)
-SCHEMA="nyc-v15-bridge-civic-source.v1"
+SCHEMA="nyc-v15-bridge-civic-source.v2"
+LEGACY_SCHEMA="nyc-v15-bridge-civic-source.v1"
 
 @dataclass(frozen=True)
 class Dataset:
@@ -44,11 +45,11 @@ class Dataset:
     where: str=""
 
 DATASETS={
-    "elevation":Dataset("9uxf-ng6q","source_id",("source_id","feat_code","elevation","the_geom"),"point",
-                        "feat_code in (300000,300020)"),
-    "structure":Dataset("r9cu-9r7b","source_id",("source_id","feat_code","name","the_geom"),"polygon"),
-    "roadbed":Dataset("i36f-5ih7","source_id",("source_id","feat_code","the_geom"),"polygon"),
-    "sidewalk":Dataset("52n9-sdep","source_id",("source_id","feat_code","the_geom"),"polygon"),
+    "elevation":Dataset("9uxf-ng6q",":id",("source_id","feat_code","sub_code","elevation","the_geom"),"point",
+                        "sub_code in (300000,300020)"),
+    "structure":Dataset("r9cu-9r7b",":id",("source_id","feat_code","sub_code","name","the_geom"),"polygon"),
+    "roadbed":Dataset("i36f-5ih7",":id",("source_id","feat_code","sub_code","the_geom"),"polygon"),
+    "sidewalk":Dataset("52n9-sdep",":id",("source_id","feat_code","sub_code","the_geom"),"polygon"),
     "building":Dataset("5zhs-2jue","objectid",("objectid","doitt_id","height_roof","ground_elevation","the_geom"),"polygon"),
     "centerline":Dataset("inkn-q76z","objectid",("objectid","physicalid","the_geom"),"line"),
 }
@@ -238,11 +239,20 @@ def metadata_fingerprint(raw,dataset):
                 fields=sorted(dataset.fields),metadataSHA256=sha(raw))
 
 
+def row_id(row,dataset):
+    if dataset.key != ":id":
+        return integer(row[dataset.key])
+    key=row[":id"]
+    need(isinstance(key,str) and 0<len(key)<=128 and key.isascii(),"Socrata system row identity")
+    integer(row["source_id"]) # publisher identifier is provenance, not unique row identity
+    return key
+
+
 def query_params(dataset,polygon,count=False,offset=0):
     predicate="intersects(the_geom, '"+polygon+"')"
     if dataset.where:
         predicate+=" AND ("+dataset.where+")"
-    result={"$where":predicate,"$select":"count(*) as count" if count else ",".join(dataset.fields)}
+    result={"$where":predicate,"$select":"count(*) as count" if count else ",".join(((":id",)+dataset.fields) if dataset.key==":id" else dataset.fields)}
     if not count:
         result.update({"$order":dataset.key+" ASC","$limit":str(PAGE),"$offset":str(offset)})
     return result
@@ -253,20 +263,29 @@ def validate_rows(rows,dataset,previous):
     vertices=0
     for r in rows:
         need(isinstance(r,dict) and dataset.key in r and "the_geom" in r,"source row fields")
-        ident=integer(r[dataset.key])
-        need(ident>previous,"source row not unique and ordered")
-        previous=ident
+        ident=row_id(r,dataset)
+        if dataset.key==":id":
+            # :id ordering is guaranteed by the server, but encoded opaque IDs
+            # need not have the same lexical order as the internal row IDs.
+            if previous is None:previous=set()
+            need(ident not in previous,"source system row not unique")
+            previous.add(ident)
+        else:
+            need(previous is None or ident>previous,"source row not unique and ordered")
+            previous=ident
         geom=geometry(r["the_geom"],dataset.kind)
         if dataset.kind=="point":
             vertices+=1
-            code=integer(r["feat_code"])
-            need(code in (300000,300020) and -1000<=valid_number(r["elevation"])<=2000,"elevation class/value")
+            code=integer(r["sub_code"])
+            need(integer(r["feat_code"])==3000 and code in (300000,300020) and -1000<=valid_number(r["elevation"])<=2000,"elevation class/value")
         elif dataset.kind=="line":
             vertices+=sum(len(line) for line in geom)
         else:
             vertices+=sum(len(ring) for poly in geom for ring in poly)
             if "feat_code" in dataset.fields:
                 integer(r["feat_code"])
+            if "sub_code" in dataset.fields:
+                integer(r["sub_code"])
         need(vertices<=MAX_POINTS,"page vertex budget")
     return previous,vertices
 
@@ -293,14 +312,14 @@ def acquire_query(root,key,kind,polygon,fetch=fetch_json):
     m0=save_bytes(out/"metadata-before.json",before)
     c0=fetch(resource,query_params(ds,polygon,True));count=count_value(c0)
     count0=save_bytes(out/"count-before.json",c0)
-    pages=[];previous=-1;vertices=0
+    pages=[];previous=None;vertices=0
     for offset in range(0,count,PAGE):
         raw=fetch(resource,query_params(ds,polygon,offset=offset))
+        pages.append(save_bytes(out/f"page-{offset:05}.json",raw)) # retain failed raw page for diagnostics
         rows=parse_json(raw)
         need(len(rows)==min(PAGE,count-offset),"page length changed")
         previous,n=validate_rows(rows,ds,previous);vertices+=n
         need(vertices<=MAX_POINTS,"query vertex budget")
-        pages.append(save_bytes(out/f"page-{offset:05}.json",raw))
     c1=fetch(resource,query_params(ds,polygon,True))
     need(count_value(c1)==count,"source count changed during query")
     count1=save_bytes(out/"count-after.json",c1)
@@ -327,7 +346,7 @@ def verify_query(root,key,kind,polygon):
     ds=DATASETS[kind];out=root/key
     raw=bounded(out/"manifest.json",1024*1024)
     j=parse_json(raw)
-    need(j["schema"]==SCHEMA and j["query"]==key and j["dataset"]==kind and j["polygon"]==polygon and
+    need((j["schema"]==SCHEMA or (j["schema"]==LEGACY_SCHEMA and kind in ("building","centerline"))) and j["query"]==key and j["dataset"]==kind and j["polygon"]==polygon and
          j["sourceURL"]==BASE+"/resource/"+ds.id+".json","query manifest identity")
     before=metadata_fingerprint(replay_bytes(out,j["metadataBefore"],"metadata-before.json"),ds)
     after=metadata_fingerprint(replay_bytes(out,j["metadataAfter"],"metadata-after.json"),ds)
@@ -335,7 +354,7 @@ def verify_query(root,key,kind,polygon):
     c0=count_value(replay_bytes(out,j["countBefore"],"count-before.json"))
     c1=count_value(replay_bytes(out,j["countAfter"],"count-after.json"))
     need(c0==c1==j["rows"] and len(j["pages"])==math.ceil(c0/PAGE),"source count join")
-    rows=[];previous=-1;vertices=0
+    rows=[];previous=None;vertices=0
     for i,row in enumerate(j["pages"]):
         offset=i*PAGE
         p=parse_json(replay_bytes(out,row,f"page-{offset:05}.json"))
@@ -349,7 +368,7 @@ def verify_query(root,key,kind,polygon):
 
 def row_geometry(row,kind):
     ds=DATASETS[kind]
-    return integer(row[ds.key]),geometry(row["the_geom"],ds.kind)
+    return row_id(row,ds),geometry(row["the_geom"],ds.kind)
 
 
 def named_bridge(name,key):
@@ -361,7 +380,7 @@ def named_bridge(name,key):
 def deck_screen(bridge,landing,fit,rows,structures):
     length=bridge["candidateLength"]
     a,b=bridge["newApproach"];deck=bridge["candidate"]["deckY"]
-    structure_rows=[(integer(r["source_id"]),integer(r["feat_code"]),r.get("name"),
+    structure_rows=[(row_id(r,DATASETS["structure"]),integer(r["feat_code"]),r.get("name"),
                       geometry(r["the_geom"],"polygon")) for r in structures]
     targets={ident for ident,code,name,g in structure_rows if code==2300 and named_bridge(name,bridge["id"])}
     points=[];spot=0;unassociated=0;overlap=0
@@ -370,7 +389,7 @@ def deck_screen(bridge,landing,fit,rows,structures):
         s,l=landing.local(*g)
         if not 0<=s<=length or abs(l)>landing.width/2+8:
             continue
-        code=integer(r["feat_code"])
+        code=integer(r["sub_code"])
         if code==300000:spot+=1;continue
         memberships=[i for i,k,n,poly in structure_rows if polygon_contains(poly,g)]
         matched=sorted(set(memberships)&targets)
@@ -381,7 +400,7 @@ def deck_screen(bridge,landing,fit,rows,structures):
         y=valid_number(r["elevation"])*FT
         original=base_y(length,a,b,deck,s)
         proposed=candidate_y(length,a,b,deck,fit["terminalFits"],s)
-        points.append(dict(sourceID=ident,structureID=matched[0],station=s,lateral=l,
+        points.append(dict(sourceID=ident,publisherSourceID=integer(r["source_id"]),structureID=matched[0],station=s,lateral=l,
                            measuredNAVD88=y,rawOriginalDifference=original-y,
                            conditionalFitDifference=proposed-y))
     points.sort(key=lambda r:(r["station"],r["sourceID"]))
@@ -400,7 +419,7 @@ def deck_screen(bridge,landing,fit,rows,structures):
 
 
 def civic_landing_screen(landing,inputs,structures):
-    road=[(i,integer(r["feat_code"]),g) for r in inputs["roadbed"] for i,g in [row_geometry(r,"roadbed")]]
+    road=[(i,integer(r["sub_code"]),g) for r in inputs["roadbed"] for i,g in [row_geometry(r,"roadbed")]]
     walks=[(i,g) for r in inputs["sidewalk"] for i,g in [row_geometry(r,"sidewalk")]]
     buildings=[(i,g) for r in inputs["building"] for i,g in [row_geometry(r,"building")]]
     structure=[row_geometry(r,"structure") for r in structures]
@@ -463,6 +482,7 @@ def main():
     parser.add_argument("root",type=Path)
     parser.add_argument("out",type=Path)
     parser.add_argument("--acquire",action="store_true")
+    parser.add_argument("--reuse-root",type=Path,help="verified previous building/centerline queries only")
     a=parser.parse_args()
     _,_,q=queries(a.bridge_root)
     if a.acquire:
@@ -470,7 +490,14 @@ def main():
         failures=[]
         for key,(kind,poly) in q.items():
             try:
-                r=acquire_query(a.root,key,kind,poly)
+                if a.reuse_root and kind in ("building","centerline"):
+                    import shutil
+                    rows,_=verify_query(a.reuse_root,key,kind,poly)
+                    shutil.copytree(a.reuse_root/key,a.root/key)
+                    verify_query(a.root,key,kind,poly)
+                    r={"rows":len(rows)}
+                else:
+                    r=acquire_query(a.root,key,kind,poly)
                 print("CIVIC_SOURCE",key,"rows",r["rows"],flush=True)
             except Exception as e:
                 print("CIVIC_SOURCE_HELD",key,type(e).__name__,str(e),flush=True)

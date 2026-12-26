@@ -5,13 +5,10 @@ on:
     paths:
       - 'Tools/WorldCompiler/v15_bridge_survey_fit.py'
       - 'Tools/WorldCompiler/test_v15_bridge_survey_fit.py'
-      - 'Tools/WorldCompiler/v15_bridge_civic_source.py'
-      - 'Tools/WorldCompiler/test_v15_bridge_civic_source.py'
       - 'Tools/WorldCompiler/bridge-survey-fit.mjs'
       - 'Tools/WorldCompiler/capture-bridge-survey-fit.mjs'
       - 'Tools/WorldCompiler/compile-bridge-survey-fit.mjs'
       - 'Tests/Native/bridge-survey-fit.test.mjs'
-      - '.github/workflows/v15-bridge-survey-fit.yml'
   workflow_dispatch:
 permissions:
   contents: read

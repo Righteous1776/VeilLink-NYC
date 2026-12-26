@@ -1,0 +1,58 @@
+name: V15 civic source recovery replay (no IPA)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/WorldCompiler/v15_bridge_civic_source.py'
+      - 'Tools/WorldCompiler/test_v15_bridge_civic_source.py'
+      - '.github/workflows/v15-bridge-civic-recovery.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 17814445630
+          run-id: 51698692254
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: Build/R96BridgeHost
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 17883681938
+          run-id: 51876611029
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: Build/R97Fit
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 17883694171
+          run-id: 51876611029
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: Build/R97CivicPrevious
+      - name: Validate exact fit and prior raw input, acquire only changed query contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '4d99450bcdb314a02ea282ac25fde32f6a60e39ca2204afef6687d033266a38f  Build/R97Fit/fit-plan.json' | sha256sum -c -
+          python3 Tools/WorldCompiler/test_v15_bridge_civic_source.py --bridge-root Build/R96BridgeHost/V15BridgeRepairCapture
+          python3 Tools/WorldCompiler/v15_bridge_civic_source.py Build/R96BridgeHost/V15BridgeRepairCapture Build/R97Fit/fit-plan.json Build/R97CivicRecovered/Source Build/R97CivicRecovered/civic-report.json --acquire --reuse-root Build/R97CivicPrevious/Source
+          python3 Tools/WorldCompiler/v15_bridge_civic_source.py Build/R96BridgeHost/V15BridgeRepairCapture Build/R97Fit/fit-plan.json Build/R97CivicRecovered/Source Build/R97CivicRecovered/civic-replay.json
+          cmp Build/R97CivicRecovered/civic-report.json Build/R97CivicRecovered/civic-replay.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v15-bridge-civic-source-recovered
+          path: Build/R97CivicRecovered
+          if-no-files-found: warn
+          retention-days: 30
