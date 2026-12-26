@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 
@@ -53,10 +54,15 @@ def main():
         scene.require("NativeWorld/V14Environment/CATALOG.json" in rows and
                       model.coverage(rows)["primary-geography"]["present"],
                       "retained world membership")
+        street_assets = json.loads(subprocess.check_output([
+            sys.executable, str(Path(__file__).with_name("stage-v14-street-audio.py")),
+            "--verify", str(stage / "V14StreetAudio"),
+        ]))
         stage.rename(args.destination)
     with args.receipt.open("x", encoding="utf-8") as stream:
         json.dump({"artifactId": ARTIFACT, "runId": RUN, "source": source,
-                   "memberCount": len(rows), "files": list(rows.values())},
+                   "memberCount": len(rows), "streetAssets": street_assets,
+                   "files": list(rows.values())},
                   stream, sort_keys=True, indent=2)
         stream.write("\n")
 

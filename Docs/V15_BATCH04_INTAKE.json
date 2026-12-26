@@ -1,0 +1,44 @@
+{
+  "schema": "nyc-v15-inherited-intake.v1",
+  "batches": [
+    {
+      "id": "01",
+      "handoffCommit": "4dff3de511e072de985d4ca6e601a4919a7609b2",
+      "sourceCommit": "6120aa06381e1737cf5d8fceddbbfe6e39b57090",
+      "handoffBlob": "7282ec7dec8fa4e313bfa5a8bf420d70a3bec3cc",
+      "taskCount": 18,
+      "historicalRuns": [49432845222, 49458105456],
+      "owners": ["Apps/NYC-iOS/NativeV8/NYCV15RegionalVisualStage.swift", "Engine/Native/World/NYCNativeCore.cpp"],
+      "inputs": ["Docs/V15_REGIONAL_TERRAIN_MESH.md", "Docs/V15_REGIONAL_ROAD_READER.md", "Docs/V15_REGIONAL_FOUNDATION_VISUAL.md", "Tools/CI/v14-environment-lock.json", "Tools/CI/v14-infrastructure-lock.json", "Tools/CI/v14-street-audio-lock.json"],
+      "dependsOn": [],
+      "migration": "Keep existing default world and save coordinates until source contact/render boundaries and rollback are verified.",
+      "openDependencies": ["Qualified default-world terrain/road/foundation composition and two-way traversal", "Per-source redistribution and cold offline coverage"]
+    },
+    {
+      "id": "02",
+      "handoffCommit": "128a4ba815e4284cdbf91bfa0fadf09cda0db44a",
+      "sourceCommit": "fe5854b83dd1d9abe94ca041a4813519f191d814",
+      "handoffBlob": "98ab442e73edfd18609cf9cdae645185b1472c49",
+      "taskCount": 28,
+      "historicalRuns": [49432816944, 51882792197],
+      "owners": ["Apps/NYC-iOS/NativeV8/NYCV12SimulationHost.swift", "Apps/NYC-iOS/NativeV8/NYCV15RailRuntime.swift", "Apps/NYC-iOS/NativeV8/NYCV15RailPlayerBridge.swift", "Engine/Native/World/NYCTraffic.cpp"],
+      "inputs": ["Tools/CI/v15-transport-lock.json", "Tools/CI/v14-mobility-pilot-lock.json", "Tools/CI/v14-sedan-pilot-lock.json", "Tools/CI/v14-suv-lod2-lock.json", "Tools/CI/v14-traffic-lod2-lock.json", "Tools/CI/v14-vehicle-lod2-lock.json"],
+      "dependsOn": ["01"],
+      "migration": "Preserve mobility owner and V3 checkpoint semantics through rail, road, transit and fixed-slot ownership transitions.",
+      "openDependencies": ["Connected railway and bus station/track/contact admission with continuous boarding and exit", "Same-world fixed family placement, identity and restart evidence"]
+    },
+    {
+      "id": "03",
+      "handoffCommit": "236acf3fd10ec2dd5d23d682a400036640608110",
+      "sourceCommit": "2696fb84b54a1f53801e645a5e8bfd9505cf5ff4",
+      "handoffBlob": "c575f4a60a261e1275ff189fc6c62ccbef2d63ef",
+      "taskCount": 20,
+      "historicalRuns": [49426964981, 51925973542],
+      "owners": ["Apps/NYC-iOS/NativeV8/NYCV15DoorMotion.swift", "Apps/NYC-iOS/NativeV8/NYCV15ParkingMobilityBridge.swift", "Apps/NYC-iOS/NativeV8/NYCV12CheckpointStore.swift"],
+      "inputs": ["Tools/CI/v15-scenes-lock.json", "Tools/CI/v14-character-intake-lock.json"],
+      "dependsOn": ["01", "02"],
+      "migration": "Keep original profile, HP and checkpoint readers. Qualify shared-world door and fixed-slot placement before changing candidate admission.",
+      "openDependencies": ["Reviewed door mechanism and native render/contact/owner agreement", "Live interaction and cross-rig animation binding", "Fixed vehicles and venues reachable in the continuous default world"]
+    }
+  ]
+}

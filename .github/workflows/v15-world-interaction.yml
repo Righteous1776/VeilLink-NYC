@@ -19,6 +19,8 @@ on:
       - 'Tools/CI/stage-v15-scene-artifact.py'
       - 'Tools/CI/stage-v15-retained-world.py'
       - 'Tools/CI/stage-v15-full-world.sh'
+      - 'Tools/CI/stage-v14-street-audio.py'
+      - 'Tools/CI/v14-street-audio-lock.json'
       - 'Tools/CI/test-v15-scene-artifact.py'
       - 'Tools/CI/stage-v15-retail-props.py'
       - 'Tools/CI/analyze-v15-care-navigation.py'
