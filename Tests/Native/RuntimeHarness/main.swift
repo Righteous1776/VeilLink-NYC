@@ -284,6 +284,28 @@ do{
 }
 print("V15_STARTUP_PRESENTATION_PAIR PASS bothOrders=true invalidAndStaleRejected=true exactReceipt=true")
 
+do {
+    let owner=V8RuntimeJournal()
+    owner.transition(.streaming)
+    let receipt=owner.beginGPUFrame(epoch:owner.scope())!
+    precondition(owner.finishGPUFrame(receipt,completedSuccessfully:true))
+    let sample=V8RuntimeJournal.RenderPassSample(shadowCPUms:0.75,sceneCPUms:4,
+        compositeCPUms:0.5,gpuCommandMS:-1,shadowConsidered:Int.max,shadowCulled:Int.max,
+        shadowDraws:0,shadowTriangles:0,shadowMass:Int.max,meshDraws:Int.max,
+        meshPipelineChanges:Int.max,meshFrustumCulled:Int.max,meshFrustumTriangles:Int.max,
+        meshCullEnabled:true,visualFault:false,massingContinuity:false,actorRejected:nil)
+    owner.recordRenderPass(sample,receipt:receipt)
+    let rows=owner.diagnosticSnapshot().normal.suffix(3)
+    precondition(rows.map(\.kind)==["v15RenderPass","v15RenderCulling","v15RenderMesh"])
+    precondition(rows.allSatisfy{$0.epoch==receipt.epoch && $0.detail.hasPrefix("receipt="+String(receipt.id)+" ")})
+    precondition(rows.first!.detail.contains("gpuCommandMS=unavailable"))
+    precondition(rows.last!.detail.hasSuffix("meshFrustumTriangles="+String(Int.max)))
+    owner.setSurfacePaused(true)
+    owner.recordRenderPass(sample,receipt:receipt)
+    precondition(owner.diagnosticSnapshot().normal.suffix(3).elementsEqual(rows,by:{$0.sequence==$1.sequence}))
+    print("V15_RENDER_PASS_RECEIPTS PASS bounded detail, same-frame correlation and stale rejection")
+}
+
 let recoveryPolicy=V12RecoveryBudget()
 let ample:UInt64=768*1024*1024
 recoveryPolicy.sample(now:0,active:true,healthy:false)

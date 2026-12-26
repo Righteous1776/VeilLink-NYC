@@ -17,6 +17,56 @@ function analyze(data, expectedSha) {
     const q=p=>{if(!h.count)return null;let n=0;for(let i=0;i<501;i++){n+=h.bins[i];if(n>=Math.ceil(p*h.count))return {ms:i/2,saturated:i===500}}};
     return {count:h.count,p50:q(.5),p95:q(.95),p99:q(.99),overflow:h.bins[500]};
   }
+  function renderPasses(d){
+    const normal=d.normal??[];
+    assert(Array.isArray(normal)&&normal.length<=1024,"invalid render evidence ring");
+    const samples=new Map();
+    const timings=["gpuCommandMS","shadowCPUms","sceneCPUms","compositeCPUms"];
+    const shadow=["shadowConsidered","shadowCulled","shadowDraws","shadowTriangles","shadowMass"];
+    const mesh=["meshDraws","meshPipelineChanges","meshFrustumCulled","meshFrustumTriangles"];
+    for(const event of normal){
+      if(event?.epoch!==d.epoch||!["v15RenderPass","v15RenderCulling","v15RenderMesh"].includes(event.kind)
+        ||!event.detail?.startsWith("receipt="))continue;
+      assert(event.detail.length<=320,"invalid render detail length");
+      const fields=Object.fromEntries(event.detail.split(" ").map(field=>field.split("=")));
+      const receipt=Number(fields.receipt);
+      assert(count(receipt)&&receipt>0,"invalid render evidence receipt");
+      const sample=samples.get(receipt)??{receipt};
+      assert(sample[event.kind]==null,"duplicate render evidence");
+      const group={};
+      for(const key of event.kind==="v15RenderPass"?timings:event.kind==="v15RenderCulling"?shadow:mesh){
+        const raw=fields[key];
+        const value=raw==="unavailable"&&event.kind==="v15RenderPass"?null:Number(raw);
+        assert(typeof raw==="string"&&raw.length>0&&(event.kind==="v15RenderPass"?value===null||finite(value):count(value)),
+          "invalid render pass value: "+key);
+        group[key]=value;
+      }
+      if(event.kind==="v15RenderCulling"){
+        assert(["true","false"].includes(fields.meshCullEnabled)&&group.shadowConsidered===group.shadowCulled+group.shadowDraws,
+          "inconsistent render culling counts");
+        group.meshCullEnabled=fields.meshCullEnabled==="true";
+      }else if(event.kind==="v15RenderPass"){
+        assert(["true","false"].includes(fields.visualFault)&&["true","false"].includes(fields.massingContinuity)
+          &&["none","obstacles","crossing"].includes(fields.actorRejected),"invalid render fault flags");
+        group.visualFault=fields.visualFault==="true";
+        group.massingContinuity=fields.massingContinuity==="true";
+        group.actorRejected=fields.actorRejected;
+      }
+      sample[event.kind]=group;
+      samples.set(receipt,sample);
+    }
+    const complete=[];
+    for(const s of samples.values()){
+      if(!s.v15RenderPass||!s.v15RenderCulling||!s.v15RenderMesh)continue;
+      if(!s.v15RenderCulling.meshCullEnabled){
+        assert(s.v15RenderMesh.meshFrustumCulled===0&&s.v15RenderMesh.meshFrustumTriangles===0,
+          "disabled mesh cull rejected geometry");
+      }
+      complete.push({receipt:s.receipt,...s.v15RenderPass,...s.v15RenderCulling,...s.v15RenderMesh});
+    }
+    return {epoch:d.epoch,incompleteSamples:samples.size-complete.length,
+      samples:complete.sort((a,b)=>a.receipt-b.receipt),gpuPassTimestampsAvailable:false};
+  }
   // Epoch-scoped liveness evidence is independent of optional QA
   // recording, continuous FPS and actual physical-display certification.
   function runtimeHealth(d){
@@ -60,8 +110,9 @@ function analyze(data, expectedSha) {
     }
     const startup={clockOrigin:"render-session",gpuCompletion:startupFrame(d.startupGPUCompletion),
       drawablePresentation:startupFrame(d.startupPresentation)};
+    const rendering=renderPasses(d);
     const h=d.presentationHealth;
-    if(h==null)return {epoch:d.epoch,firstFault:fault,startup,presentationHealth:null,displayState:"unknown",physicalDeviceCertified:false};
+    if(h==null)return {epoch:d.epoch,firstFault:fault,startup,rendering,presentationHealth:null,displayState:"unknown",physicalDeviceCertified:false};
     const keys=["epoch","revision","registered","successfulGPU","observed","rejected","evicted","cancelled","episodes","recoveries","completedSincePresentation","pending"];
     assert(keys.every(k=>count(h[k]))&&h.epoch===d.epoch,"invalid presentation health counters or epoch");
     assert(h.successfulGPU<=h.registered&&h.observed<=h.registered&&h.evicted<=h.registered&&h.cancelled<=h.registered&&h.recoveries<=h.episodes&&h.completedSincePresentation<=h.successfulGPU&&h.pending<=64&&typeof h.gapActive==="boolean","invalid presentation health bounds");
@@ -69,7 +120,7 @@ function analyze(data, expectedSha) {
     assert(h.observed>0?(count(h.lastPresentedFrame)&&h.lastPresentedFrame>0&&finite(h.lastPresentationUptime)):(h.lastPresentedFrame==null&&h.lastPresentationUptime==null),"invalid last presentation receipt");
     assert(h.successfulGPU>0?finite(h.lastGPUCompletionUptime):h.lastGPUCompletionUptime==null,"invalid last GPU completion time");
     assert(relevant.filter(e=>e.kind==="presentationGap").length<=h.episodes&&relevant.filter(e=>e.kind==="presentationRecovered").length<=h.recoveries,"presentation events exceed lifetime counters");
-    return {epoch:d.epoch,firstFault:fault,startup,presentationHealth:{registered:h.registered,successfulGPU:h.successfulGPU,observed:h.observed,rejected:h.rejected,evicted:h.evicted,cancelled:h.cancelled,pending:h.pending,episodes:h.episodes,recoveries:h.recoveries,gapActive:h.gapActive,completedSincePresentation:h.completedSincePresentation,callbackCoverage:h.registered?h.observed/h.registered:null,lastPresentedFrame:h.lastPresentedFrame??null,events:relevant},displayState:"unknown",physicalDeviceCertified:false};
+    return {epoch:d.epoch,firstFault:fault,startup,rendering,presentationHealth:{registered:h.registered,successfulGPU:h.successfulGPU,observed:h.observed,rejected:h.rejected,evicted:h.evicted,cancelled:h.cancelled,pending:h.pending,episodes:h.episodes,recoveries:h.recoveries,gapActive:h.gapActive,completedSincePresentation:h.completedSincePresentation,callbackCoverage:h.registered?h.observed/h.registered:null,lastPresentedFrame:h.lastPresentedFrame??null,events:relevant},displayState:"unknown",physicalDeviceCertified:false};
   }
   const liveness=runtimeHealth(data.diagnostics);
   // Historical diagnostic copies can span launches/builds and contain
@@ -360,6 +411,21 @@ function selfTest(analyze){
   }};
   const h=analyze(liveness,sha).runtimeHealth;
   if(h.firstFault.domain!=="gpu-completion"||h.presentationHealth.events.length!==1||!h.presentationHealth.gapActive||h.displayState!=="unknown"||h.physicalDeviceCertified!==false||h.presentationHealth.callbackCoverage!==10/302)throw Error("runtime health mismatch");
+  const passFrame=JSON.parse(JSON.stringify(liveness));
+  passFrame.diagnostics.normal=[
+    {epoch:2,kind:"v15RenderMesh",detail:"receipt=9 meshDraws=12 meshPipelineChanges=3 meshFrustumCulled=2 meshFrustumTriangles=28"},
+    {epoch:2,kind:"v15RenderPass",detail:"receipt=10 gpuCommandMS=unavailable shadowCPUms=0.4 sceneCPUms=2.5 compositeCPUms=0.2 actorRejected=none visualFault=false massingContinuity=false"},
+    {epoch:2,kind:"v15RenderCulling",detail:"receipt=10 meshCullEnabled=true shadowConsidered=6 shadowCulled=2 shadowDraws=4 shadowTriangles=48 shadowMass=2"},
+    {epoch:2,kind:"v15RenderMesh",detail:"receipt=10 meshDraws=12 meshPipelineChanges=3 meshFrustumCulled=2 meshFrustumTriangles=28"},
+  ];
+  const rendering=analyze(passFrame,sha).runtimeHealth.rendering;
+  if(rendering.samples.length!==1||rendering.incompleteSamples!==1||rendering.samples[0].receipt!==10
+    ||rendering.samples[0].gpuCommandMS!==null||rendering.samples[0].sceneCPUms!==2.5
+    ||rendering.samples[0].meshFrustumTriangles!==28||rendering.gpuPassTimestampsAvailable)throw Error("render pass fixture mismatch");
+  passFrame.diagnostics.normal[2].detail=passFrame.diagnostics.normal[2].detail.replace("shadowDraws=4","shadowDraws=3");
+  let invalidPassRejected=false;
+  try{analyze(passFrame,sha)}catch{invalidPassRejected=true}
+  if(!invalidPassRejected)throw Error("inconsistent render counts accepted");
   const faultDomains=[
     ["failed render starvation kind=noDraw no successful GPU command for 15 active seconds","draw-callback"],
     ["failed render starvation kind=noSubmission no successful GPU command for 15 active seconds","render-submission"],

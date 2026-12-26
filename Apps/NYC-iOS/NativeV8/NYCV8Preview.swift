@@ -5523,7 +5523,6 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // The three CPU timings are encoder costs, NOT individual GPU times.
         let parkingSeal=try? parkingFrame?.sealForOwner()
         let parkingInbox=simulation.parkingCompletions
-        let passEvidence="shadowCPUms=\(shadowEncodeMS) sceneCPUms=\(sceneEncodeMS) compositeCPUms=\(compositeEncodeMS) shadowConsidered=\(shadowSubmission.meshConsidered) shadowCulled=\(shadowSubmission.meshCulled) shadowDraws=\(shadowSubmission.meshDraws) shadowTriangles=\(shadowSubmission.meshTriangles) shadowMass=\(shadowSubmission.massInstances) meshDraws=\(meshDraws) meshPipelineChanges=\(meshPipelineChanges) meshFrustumCulled=\(meshFrustumCulled) meshFrustumTriangles=\(meshFrustumTriangles)"
         let legacyDiagnosticTerrain=libertyCapture ? (libertyReady ? libertyTriangles:0):nil
         command.addCompletedHandler { [weak self] cb in
             defer { hdr.release(scene);_ = journal.resources.release(id:receipt.id,epoch:receipt.epoch);semaphore.signal() }
@@ -5580,7 +5579,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                     let pacing=self.model.frameGovernor.snapshot()
                     self.logger.notice("V10_A15_RUNTIME session=\(journal.session,privacy:.public) target=\(pacing.targetFPS,privacy:.public) submitted=\(pacing.submitted,privacy:.public) completed=\(pacing.completed,privacy:.public) backpressure=\(pacing.backpressure,privacy:.public) metal_allocated=\(metalAllocated,privacy:.public) headroom=\(headroom,privacy:.public) near_budget_mib=\(cacheLimit,privacy:.public)")
                     journal.record("a15","target=\(pacing.targetFPS) submitted=\(pacing.submitted) completed=\(pacing.completed) backpressure=\(pacing.backpressure) metal=\(metalAllocated) headroom=\(headroom) nearMiB=\(cacheLimit)")
-                    journal.record("v15RenderPass","gpuCommandMS=\(gpuMS) actorRejected=\(faults.recoverableActor?.rawValue ?? "none") visualFault=\(faults.visualIssue != nil) massingContinuity=\(continuityPresentation) "+passEvidence)
+                    journal.recordRenderPass(.init(shadowCPUms:shadowEncodeMS,sceneCPUms:sceneEncodeMS,
+                        compositeCPUms:compositeEncodeMS,gpuCommandMS:gpuMS,shadowConsidered:shadowSubmission.meshConsidered,
+                        shadowCulled:shadowSubmission.meshCulled,shadowDraws:shadowSubmission.meshDraws,
+                        shadowTriangles:shadowSubmission.meshTriangles,shadowMass:shadowSubmission.massInstances,
+                        meshDraws:meshDraws,meshPipelineChanges:meshPipelineChanges,meshFrustumCulled:meshFrustumCulled,
+                        meshFrustumTriangles:meshFrustumTriangles,meshCullEnabled:meshCullEnabled,
+                        visualFault:faults.visualIssue != nil,massingContinuity:continuityPresentation,
+                        actorRejected:faults.recoverableActor),receipt:receipt)
                 }
                 if logMetrics && resourcesReady && issue==nil {
                     self.logger.notice("V10_FLIGHT_COMPLETED session=\(journal.session,privacy:.public) triangles=\(heliTriangles,privacy:.public) altitude=\(flight.altitude,privacy:.public)")

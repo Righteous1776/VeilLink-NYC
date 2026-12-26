@@ -869,6 +869,28 @@ final class V8RuntimeJournal {
     func record(_ kind:String,_ detail:String) {
         lock.lock();defer{lock.unlock()};append(kind,detail)
     }
+    struct RenderPassSample {
+        let shadowCPUms,sceneCPUms,compositeCPUms,gpuCommandMS:Double
+        let shadowConsidered,shadowCulled,shadowDraws,shadowTriangles,shadowMass:Int
+        let meshDraws,meshPipelineChanges,meshFrustumCulled,meshFrustumTriangles:Int
+        let meshCullEnabled,visualFault,massingContinuity:Bool
+        let actorRejected:V15ActorRejectionKind?
+    }
+    func recordRenderPass(_ sample:RenderPassSample,receipt:GPUReceipt) {
+        lock.lock();defer{lock.unlock()}
+        guard receipt.epoch==epoch,retirementEpoch==nil,pendingFreezeEpoch==nil,
+              !surfacePaused,phase != .failed,phase != .suspended else{return}
+        let locale=Locale(identifier:"en_US_POSIX")
+        func time(_ value:Double)->String {
+            value.isFinite && value>=0 ? String(format:"%.6g",locale:locale,value):"unavailable"
+        }
+        let frame="receipt=\(receipt.id)"
+        // Separate timings from draw counts so the bounded journal detail
+        // retains both. The lock prevents lifecycle rotation between them.
+        append("v15RenderPass",frame+" gpuCommandMS=\(time(sample.gpuCommandMS)) shadowCPUms=\(time(sample.shadowCPUms)) sceneCPUms=\(time(sample.sceneCPUms)) compositeCPUms=\(time(sample.compositeCPUms)) actorRejected=\(sample.actorRejected?.rawValue ?? "none") visualFault=\(sample.visualFault) massingContinuity=\(sample.massingContinuity)")
+        append("v15RenderCulling",frame+" meshCullEnabled=\(sample.meshCullEnabled) shadowConsidered=\(sample.shadowConsidered) shadowCulled=\(sample.shadowCulled) shadowDraws=\(sample.shadowDraws) shadowTriangles=\(sample.shadowTriangles) shadowMass=\(sample.shadowMass)")
+        append("v15RenderMesh",frame+" meshDraws=\(sample.meshDraws) meshPipelineChanges=\(sample.meshPipelineChanges) meshFrustumCulled=\(sample.meshFrustumCulled) meshFrustumTriangles=\(sample.meshFrustumTriangles)")
+    }
     @discardableResult func completed(massing:Int,triangles:Int,issue:String?,resourcesReady:Bool=true,diagnosticTerrain:Int?=nil,scope:UInt64?=nil)->Bool {
         lock.lock();defer{lock.unlock()}
         guard phase != .failed && phase != .suspended,retirementEpoch==nil,pendingFreezeEpoch==nil,!surfacePaused,scope.map({$0==epoch}) ?? true else{return false}

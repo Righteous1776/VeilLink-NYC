@@ -30,9 +30,8 @@ struct V8ViewFrustum {
     }
     func intersects(center:SIMD3<Float>,radius:Float)->Bool {
         let rel=center-eye,z=simd_dot(rel,forward),x=simd_dot(rel,right),y=simd_dot(rel,up)
-        let h=aspect/1.7320508,v:Float=1/1.7320508
-        return z+radius>=nearPlane && z-radius<=1600 &&
-          abs(x)-z*h<=radius*sqrt(1+h*h) && abs(y)-z*v<=radius*sqrt(1+v*v)
+        return V15FrustumPlanes.intersects(depth:z,horizontal:x,vertical:y,
+                                           radius:radius,aspect:aspect,nearPlane:nearPlane)
     }
 }
 final class V8BoroughRenderer {
