@@ -321,6 +321,8 @@ for (index,slot) in fixedSlots.enumerated(){
             axes:.init(negative:1),sceneReady:true)
     }
     check(session.stopped,"stopped game controller")
+    check(session.returnEvidence(world:fixedWorld,frame:tick+151,gameSeconds:seconds+15,
+        walkPose:slot.access,groundReady:true,collisionClear:true)==nil,"future frame cannot authorize a walk return")
     check(session.returnEvidence(world:fixedWorld,frame:tick+150,gameSeconds:seconds+15,
         walkPose:slot.access,groundReady:false,collisionClear:true)==nil,"missing return contact")
     let exit=session.returnEvidence(world:fixedWorld,frame:tick+150,gameSeconds:seconds+15,
@@ -425,9 +427,29 @@ do{
         gameSeconds:2,witness:witness,commit:{_ in throw TestFault.rejected},
         detach:{_ in fatalError("failed commit must retain scene")}) == .rejected,"return transaction failure")
     check(driver.active && mobility.externalOwner==token,"failed return retains owner")
+    let future=V15FixedVehicleReturnWitness(live:live(19),walkPose:slot.access,gameSeconds:2,
+        groundReady:true,collisionClear:true)
+    check(driver.status(scope:3,frame:19,evidence:live(19),witness:future,
+        observer:slot.access,gameSeconds:2)==nil,"unstepped frame cannot publish status")
+    check(driver.finish(request:request,scope:3,frame:19,now:10,observer:slot.access,
+        gameSeconds:2,witness:future,commit:{_ in fatalError("future frame return")},
+        detach:{_ in fatalError("future frame detach")}) == .rejected,"unstepped frame cannot return")
+    let sameTickNewScope=live(18,scope:4)
+    check(driver.step(scope:4,frame:18,seconds:0,owner:token,axes:.init(positive:1),
+        evidence:sameTickNewScope) == .rejected && driver.drive!.paused,"same tick cannot arm new scope")
+    check(driver.step(scope:3,frame:19,seconds:0.1,owner:token,axes:.init(),
+        evidence:live(19)) == .rejected,"retired scope cannot step even with newer traffic tick")
+    let resumed=live(19,scope:4)
+    check(driver.step(scope:4,frame:19,seconds:0.1,owner:token,axes:.init(),
+        evidence:resumed) == .running,"fresh neutral frame resumes same owner")
+    let resumedWitness=V15FixedVehicleReturnWitness(live:resumed,walkPose:slot.access,gameSeconds:2,
+        groundReady:true,collisionClear:true)
+    check(driver.status(scope:3,frame:19,evidence:live(19),witness:future,
+        observer:slot.access,gameSeconds:2)==nil,"retired scope cannot publish status")
+    let resumedRequest=V15FixedVehicleReturnRequest(owner:token,scope:4,observedAt:10)
     var detached=0
-    let returned=driver.finish(request:request,scope:3,frame:18,now:10,observer:slot.access,
-        gameSeconds:2,witness:witness,
+    let returned=driver.finish(request:resumedRequest,scope:4,frame:19,now:10,observer:slot.access,
+        gameSeconds:2,witness:resumedWitness,
         commit:{exit in try V15ParkingMobilityBridge.returnRide(registry:&registry,mobility:&mobility,
             exit:exit,current:fixedWorld)},
         detach:{owner in check(owner==token,"exact detach owner");detached+=1})

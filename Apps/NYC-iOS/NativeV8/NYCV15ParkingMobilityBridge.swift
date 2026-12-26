@@ -283,6 +283,7 @@ enum V15FixedVehicleAdmission{
         let binding:V15FixedVehicleBinding
         let entry:V15ParkingMobilityBridge.Entry
         let evidence:V15FixedVehicleSceneEvidence
+        let scope:UInt64
     }
 
     static func prepare(request:V15FixedVehicleRequest,scope:UInt64,now:Double,
@@ -304,7 +305,7 @@ enum V15FixedVehicleAdmission{
             instanceGeneration:slot.generation,mobilityGeneration:mobilityGeneration,
             frame:visitor.frame,modelReady:true,clearanceReady:evidence.entryClear,
             outdoor:true,passengerFree:passengerFree)
-        return .init(slot:slot,binding:binding,entry:entry,evidence:evidence)
+        return .init(slot:slot,binding:binding,entry:entry,evidence:evidence,scope:scope)
     }
 }
 
@@ -372,7 +373,7 @@ struct V15FixedVehicleDriveSession{
                         gameSeconds:Double,walkPose:V15ParkingPoint,
                         groundReady:Bool,collisionClear:Bool)->V15ParkingMobilityBridge.Exit?{
         guard world.valid,world.revision==owner.revision,world.epoch==owner.epoch,
-              frame>=lastFrame,stopped else{return nil}
+              frame==lastFrame,!paused,stopped else{return nil}
         let result=V15ParkingMobilityBridge.Exit(world:world,owner:owner,frame:frame,
             gameSeconds:gameSeconds,walkPose:walkPose,stopped:true,
             groundReady:groundReady,collisionClear:collisionClear)
@@ -489,6 +490,7 @@ struct V15FixedVehicleOwnerDriver{
     private(set) var drive:V15FixedVehicleDriveSession?
     private(set) var originalObserver:V15ParkingPoint?
     private(set) var recoveryRequired=false
+    private var presentationScope:UInt64=0
 
     var active:Bool{drive != nil || recoveryRequired}
 
@@ -505,6 +507,7 @@ struct V15FixedVehicleOwnerDriver{
             if attach(candidate){
                 drive=candidate
                 originalObserver=observer
+                presentationScope=prepared.scope
                 return .started
             }
         }catch{}
@@ -522,11 +525,18 @@ struct V15FixedVehicleOwnerDriver{
     mutating func step(scope:UInt64,frame:UInt64,seconds:Double,
                        owner:V15ExternalMobilityOwner?,axes:V15ExternalInputAxes,
                        evidence:V15FixedVehicleLiveEvidence?)->Result{
-        guard var candidate=drive,!recoveryRequired else{return .rejected}
+        guard var candidate=drive,!recoveryRequired,scope>=presentationScope else{return .rejected}
         guard owner==candidate.owner else{
             candidate.suspend();drive=candidate
             recoveryRequired=true
             return .recoveryRequired
+        }
+        if scope>presentationScope {
+            presentationScope=scope
+            // A freshly rotated scene cannot inherit held input or report
+            // readiness on the last simulation tick of the previous scope.
+            candidate.suspend()
+            drive=candidate
         }
         let ready=evidence?.matches(candidate,scope:scope,frame:frame)==true
         // A zero-step pulse can still lose scene authority. Do not let a
@@ -549,7 +559,7 @@ struct V15FixedVehicleOwnerDriver{
     func status(scope:UInt64,frame:UInt64,evidence:V15FixedVehicleLiveEvidence?,
                 witness:V15FixedVehicleReturnWitness?,observer:V15ParkingPoint,
                 gameSeconds:Double)->V15FixedVehicleStatus?{
-        guard let drive,!recoveryRequired else{return nil}
+        guard let drive,!recoveryRequired,scope==presentationScope,frame==drive.lastFrame else{return nil}
         let ready=evidence?.matches(drive,scope:scope,frame:frame)==true && !drive.paused
         let canReturn=ready && returnExit(scope:scope,frame:frame,witness:witness,
                                          observer:observer,gameSeconds:gameSeconds) != nil
@@ -560,7 +570,8 @@ struct V15FixedVehicleOwnerDriver{
 
     private func returnExit(scope:UInt64,frame:UInt64,witness:V15FixedVehicleReturnWitness?,
                             observer:V15ParkingPoint,gameSeconds:Double)->V15ParkingMobilityBridge.Exit?{
-        guard let drive,let originalObserver,observer.valid,
+        guard let drive,scope==presentationScope,frame==drive.lastFrame,
+              let originalObserver,observer.valid,
               observer.horizontalDistance(originalObserver)<=0.05,
               abs(observer.y-originalObserver.y)<=0.05,
               let witness else{return nil}
@@ -581,6 +592,7 @@ struct V15FixedVehicleOwnerDriver{
         detach(drive.owner)
         self.drive=nil
         originalObserver=nil
+        presentationScope=0
         return .returned
     }
 
@@ -591,6 +603,7 @@ struct V15FixedVehicleOwnerDriver{
         drive=nil
         originalObserver=nil
         recoveryRequired=false
+        presentationScope=0
     }
 }
 

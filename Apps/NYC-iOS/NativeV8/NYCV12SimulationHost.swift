@@ -218,6 +218,9 @@ final class V12SimulationHost {
             let axes=model.fixedSceneAxes(owner:drive.owner,ready:liveReady,now:now)
             let result=fixedVehicleDriver.step(scope:epoch,frame:frame.tick,seconds:frame.timestep,
                 owner:snapshot.externalOwner,axes:axes,evidence:live)
+            // A freshly rotated or invalid scene can require a hold even
+            // when its incoming adapter evidence looked ready.
+            if fixedVehicleDriver.drive?.paused==true {model.suspendFixedSceneInput(owner:drive.owner)}
             let witness=fixedVehicleDriver.drive.flatMap{adapter.returnWitness(frame,epoch,$0)}
             if result == .recoveryRequired{
                 owner.transactRegistry{registry in model.retireParkingWorld(registry:&registry)}
