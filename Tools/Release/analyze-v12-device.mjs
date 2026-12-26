@@ -47,11 +47,21 @@ function analyze(data, expectedSha) {
         /^failed GPU receipt=\d+ no completion/.test(detail)||detail.startsWith("failed GPU no completion")?"gpu-completion":
         detail.startsWith("failed SimulationHost no published progress")?"simulation-snapshot":
         detail.startsWith("failed monitored streaming IO")?"streaming-io":
-        detail.startsWith("failed resume: no qualifying current-epoch GPU proof")?"resume-proof":"unclassified";
+        detail.startsWith("failed resume: no qualifying current-epoch GPU proof")?"resume-proof":
+        detail==="failed startup deadline; no qualifying frame"?"startup-deadline":"unclassified";
       fault={domain,epoch:f.epoch??null,elapsedMS:f.elapsedMS,detail};
     }
+    function startupFrame(record){
+      if(record==null)return null;
+      const {epoch,receipt,elapsedMS,scene}=record;
+      assert(count(epoch)&&epoch<=d.epoch&&count(receipt)&&receipt>0&&finite(elapsedMS)
+        &&["urban","sparse-land","airborne-land","interior"].includes(scene),"invalid startup frame evidence");
+      return {epoch,receipt,elapsedMS,scene};
+    }
+    const startup={clockOrigin:"render-session",gpuCompletion:startupFrame(d.startupGPUCompletion),
+      drawablePresentation:startupFrame(d.startupPresentation)};
     const h=d.presentationHealth;
-    if(h==null)return {epoch:d.epoch,firstFault:fault,presentationHealth:null,displayState:"unknown",physicalDeviceCertified:false};
+    if(h==null)return {epoch:d.epoch,firstFault:fault,startup,presentationHealth:null,displayState:"unknown",physicalDeviceCertified:false};
     const keys=["epoch","revision","registered","successfulGPU","observed","rejected","evicted","cancelled","episodes","recoveries","completedSincePresentation","pending"];
     assert(keys.every(k=>count(h[k]))&&h.epoch===d.epoch,"invalid presentation health counters or epoch");
     assert(h.successfulGPU<=h.registered&&h.observed<=h.registered&&h.evicted<=h.registered&&h.cancelled<=h.registered&&h.recoveries<=h.episodes&&h.completedSincePresentation<=h.successfulGPU&&h.pending<=64&&typeof h.gapActive==="boolean","invalid presentation health bounds");
@@ -59,7 +69,7 @@ function analyze(data, expectedSha) {
     assert(h.observed>0?(count(h.lastPresentedFrame)&&h.lastPresentedFrame>0&&finite(h.lastPresentationUptime)):(h.lastPresentedFrame==null&&h.lastPresentationUptime==null),"invalid last presentation receipt");
     assert(h.successfulGPU>0?finite(h.lastGPUCompletionUptime):h.lastGPUCompletionUptime==null,"invalid last GPU completion time");
     assert(relevant.filter(e=>e.kind==="presentationGap").length<=h.episodes&&relevant.filter(e=>e.kind==="presentationRecovered").length<=h.recoveries,"presentation events exceed lifetime counters");
-    return {epoch:d.epoch,firstFault:fault,presentationHealth:{registered:h.registered,successfulGPU:h.successfulGPU,observed:h.observed,rejected:h.rejected,evicted:h.evicted,cancelled:h.cancelled,pending:h.pending,episodes:h.episodes,recoveries:h.recoveries,gapActive:h.gapActive,completedSincePresentation:h.completedSincePresentation,callbackCoverage:h.registered?h.observed/h.registered:null,lastPresentedFrame:h.lastPresentedFrame??null,events:relevant},displayState:"unknown",physicalDeviceCertified:false};
+    return {epoch:d.epoch,firstFault:fault,startup,presentationHealth:{registered:h.registered,successfulGPU:h.successfulGPU,observed:h.observed,rejected:h.rejected,evicted:h.evicted,cancelled:h.cancelled,pending:h.pending,episodes:h.episodes,recoveries:h.recoveries,gapActive:h.gapActive,completedSincePresentation:h.completedSincePresentation,callbackCoverage:h.registered?h.observed/h.registered:null,lastPresentedFrame:h.lastPresentedFrame??null,events:relevant},displayState:"unknown",physicalDeviceCertified:false};
   }
   const liveness=runtimeHealth(data.diagnostics);
   // Historical diagnostic copies can span launches/builds and contain
@@ -355,7 +365,8 @@ function selfTest(analyze){
     ["failed render starvation kind=noSubmission no successful GPU command for 15 active seconds","render-submission"],
     ["failed SimulationHost no published progress for 15 active seconds","simulation-snapshot"],
     ["failed monitored streaming IO no completion within 45 active seconds","streaming-io"],
-    ["failed resume: no qualifying current-epoch GPU proof within 30 active seconds","resume-proof"]
+    ["failed resume: no qualifying current-epoch GPU proof within 30 active seconds","resume-proof"],
+    ["failed startup deadline; no qualifying frame","startup-deadline"]
   ];
   for(const [detail,domain] of faultDomains){
     const probe=JSON.parse(JSON.stringify(fixture));
@@ -365,6 +376,16 @@ function selfTest(analyze){
   if(analyze(fixture,sha).runtimeHealth!==null)throw Error("legacy diagnostic compatibility");
   const absent=JSON.parse(JSON.stringify(liveness));delete absent.diagnostics.presentationHealth;
   if(analyze(absent,sha).runtimeHealth.presentationHealth!==null)throw Error("unavailable presentation health must remain unknown");
+  absent.diagnostics.startupGPUCompletion={epoch:0,receipt:2,elapsedMS:210,scene:"urban"};
+  const gpuOnly=analyze(absent,sha).runtimeHealth.startup;
+  if(gpuOnly.gpuCompletion.elapsedMS!==210||gpuOnly.drawablePresentation!==null)throw Error("GPU-only startup fixture mismatch");
+  absent.diagnostics.startupPresentation={epoch:1,receipt:4,elapsedMS:245.5,scene:"urban"};
+  const startup=analyze(absent,sha).runtimeHealth.startup;
+  if(startup.drawablePresentation.receipt!==4||startup.drawablePresentation.elapsedMS!==245.5)throw Error("startup presentation fixture mismatch");
+  absent.diagnostics.startupPresentation.epoch=3;
+  let invalidStartupRejected=false;
+  try{analyze(absent,sha)}catch{invalidStartupRejected=true}
+  if(!invalidStartupRejected)throw Error("future startup epoch accepted");
   const restored=JSON.parse(JSON.stringify(liveness));restored.diagnostics.presentationHealth.recoveries=1;restored.diagnostics.presentationHealth.gapActive=false;
   restored.diagnostics.critical.push({kind:"presentationRecovered",elapsedMS:36000,sequence:36,epoch:2,detail:"callback observed"});
   if(analyze(restored,sha).runtimeHealth.presentationHealth.gapActive)throw Error("recovery fixture mismatch");

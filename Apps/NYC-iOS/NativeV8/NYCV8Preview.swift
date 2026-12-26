@@ -16,7 +16,7 @@ final class NYCV8PreviewModel: ObservableObject {
     @Published var phaseLabel = "boot"
     @Published private(set) var retiring=false
     fileprivate var retireSession:((@escaping(Bool)->Void)->Void)?
-    fileprivate var resumeStartup:(()->Void)?
+    fileprivate var reevaluateStartup:(()->Void)?
     private var pendingRecovery:UUID?
     func requestRestart(resume:Bool,automatic:Bool=false,
                         expectedFault:V8RuntimeJournal.RuntimeFaultReceipt?=nil,
@@ -280,13 +280,14 @@ final class NYCV8PreviewModel: ObservableObject {
         }
         if !active {releaseControls();sampleHUDFPS(active:false);performance.reset();frameGovernor.resetCadence();stopVehicleHaptics()}
         if !active {_ = watchdog.sample(now:ProcessInfo.processInfo.systemUptime,active:false,ready:false)}
-        if active {journal.resume();frameEvidence.lifecycle(active:true,epoch:journal.scope());resumeStartup?()}else{journal.transition(.suspended)}
+        if active {journal.resume();frameEvidence.lifecycle(active:true,epoch:journal.scope());reevaluateStartup?()}else{journal.transition(.suspended)}
         persist()
     }
     func checkStartup(active:Bool) {
         let snapshot=journal.snapshot()
         guard snapshot.phase != .failed else{return}
         if watchdog.sample(now:ProcessInfo.processInfo.systemUptime,active:active,ready:snapshot.firstFrameMS != nil),journal.expireStartup(){
+            reevaluateStartup?()
             let message="Startup timeout: no qualifying frame after 60 active seconds"
             status="FAIL: "+message
             Logger(subsystem:"com.zeostudio.VeilLinkNYC",category:"V8Native").error("V8_RUNTIME_FAILURE session=\(self.journal.session,privacy:.public) reason=\(message,privacy:.public)")
@@ -3707,7 +3708,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
             guard let self else{completion(false);return}
             self.retireForRestart(completion:completion)
         }
-        model.resumeStartup={[weak self] in self?.publishPendingConfiguration()}
+        model.reevaluateStartup={[weak self] in self?.publishPendingConfiguration()}
         runtime.startHealth{[weak self] fault in
             guard let self else{return}
             let message=fault.domain.message
@@ -3910,15 +3911,6 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
 
     // Only immutable Metal pipeline objects cross the compiler lane.
     // All view, journal and simulation changes remain on the original owner.
-    private final class PipelineTicket {
-        private let lock=NSLock()
-        private var cancelled=false
-        func cancel(){lock.lock();cancelled=true;lock.unlock()}
-        func check()throws{
-            lock.lock();let invalid=cancelled;lock.unlock()
-            if invalid{throw V8PackError.invalid("Cancelled Metal startup")}
-        }
-    }
     private struct CorePipelines {
         let pipeline,geo,staticMesh,interior,attribute,material,harbor,sky:MTLRenderPipelineState
         let environmentInterior,environmentGlass:MTLRenderPipelineState?
@@ -3945,7 +3937,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private static func prepareStartupVehicles(candidate:Bool,arguments:[String],
         continuation:V12CheckpointState?,directory:URL,device:MTLDevice,library:MTLLibrary,
         depthFormat:MTLPixelFormat,reserveBootstrap:((Int)->(() -> Void)?)?,
-        journal:V8RuntimeJournal,ticket:PipelineTicket)throws->PreparedStartupVehicles {
+        journal:V8RuntimeJournal,ticket:V15StartupWorkTicket)throws->PreparedStartupVehicles {
         let policy=V14AuthoredVehiclePolicy.inspect(candidate:candidate,args:arguments,directory:directory)
         journal.record("v14AssetDiscovery","automatic=\(policy.automatic) dynamic=\(policy.dynamic) traffic=\(policy.traffic) present=\(policy.available.sorted().joined(separator:","))")
         var trafficTaxi:V14VehicleCandidateRenderer?
@@ -4065,7 +4057,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
     private static let pipelineCompiler=DispatchQueue(label:"nyc.v15.startup-pipelines",qos:.userInitiated)
     // Main-thread confined. The ticket identity fences late completion after
     // dismantle/reconfigure; no obsolete result can attach to a newer view.
-    private var pipelineTicket:PipelineTicket?
+    private var pipelineTicket:V15StartupWorkTicket?
     private var startupPublication=V15StartupPublication<()->Void>()
     func cancelConfiguration(){
         pipelineTicket?.cancel()
@@ -4076,14 +4068,14 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // UIKit updates and scene-lifecycle notifications both run on the
         // main owner. Their relative order must not affect startup.
         let state=model.journal.startupPublicationState()
-        if model.retiring{
+        if model.retiring || state == .discard{
             cancelConfiguration();return
         }
         guard let publish=startupPublication.take(state) else{return}
         publish()
     }
     private static func compileCore(device:MTLDevice,library:MTLLibrary,
-        depthFormat:MTLPixelFormat,output:MTLPixelFormat,ticket:PipelineTicket)throws->CorePipelines{
+        depthFormat:MTLPixelFormat,output:MTLPixelFormat,ticket:V15StartupWorkTicket)throws->CorePipelines{
         try ticket.check()
         func function(_ name:String)throws->MTLFunction{
             guard let f=library.makeFunction(name:name) else{throw V8PackError.invalid("Missing shader "+name)}
@@ -4096,7 +4088,9 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // from the prior synchronous configuration. One compilation at a time.
         func compile()throws->MTLRenderPipelineState{
             try ticket.check()
-            return try device.makeRenderPipelineState(descriptor:desc)
+            let pipeline=try device.makeRenderPipelineState(descriptor:desc)
+            try ticket.check()
+            return pipeline
         }
         desc.vertexFunction=try function("nycV8Vertex");desc.fragmentFunction=try function("nycV8Fragment")
         let pipeline=try compile()
@@ -4173,7 +4167,7 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
         // The view is not delegated until the complete old startup contract
         // succeeds. An incomplete suite never publishes a render proof.
         cancelConfiguration()
-        let ticket=PipelineTicket()
+        let ticket=V15StartupWorkTicket(journal:model.journal)
         pipelineTicket=ticket
         let depthFormat=view.depthStencilPixelFormat,output=view.colorPixelFormat
         let began=ProcessInfo.processInfo.systemUptime

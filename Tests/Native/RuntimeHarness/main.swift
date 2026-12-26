@@ -260,10 +260,12 @@ for presentationFirst in [true,false] {
         precondition(owner.observeStartupPresentation(receipt,time:ProcessInfo.processInfo.systemUptime))
     }
     let proof=owner.diagnosticSnapshot().startupPresentation!
+    let gpu=owner.diagnosticSnapshot().startupGPUCompletion!
+    precondition(gpu.epoch==epoch && gpu.receipt==receipt.id && gpu.scene=="urban")
     precondition(proof.receipt==receipt.id && proof.epoch==epoch && proof.elapsedMS>=0 && proof.scene=="urban")
     precondition(!owner.observeStartupPresentation(receipt,time:ProcessInfo.processInfo.systemUptime))
     let snapshot=try JSONDecoder().decode(V8RuntimeJournal.Diagnostics.self,from:JSONEncoder().encode(owner.diagnosticSnapshot()))
-    precondition(snapshot.startupPresentation==proof)
+    precondition(snapshot.startupPresentation==proof && snapshot.startupGPUCompletion==gpu)
 }
 do{
     let owner=V8RuntimeJournal()
@@ -1001,6 +1003,26 @@ print("V14_DYNAMIC_ASSET_OWNER_DESTRUCTION_AND_UNLOCKED_RETIREMENT PASS")
 
 // Actual journal and publication mailbox: compiler completion before/after
 // suspend, modal resume order, terminal failure and explicit retirement.
+do{
+    let owner=V8RuntimeJournal()
+    owner.transition(.metal)
+    let ticket=V15StartupWorkTicket(journal:owner)
+    try ticket.check()
+    owner.transition(.suspended)
+    try ticket.check()
+    owner.resume()
+    precondition(owner.expireStartup())
+    precondition((try? ticket.check())==nil)
+    let active=V8RuntimeJournal()
+    let replaced=V15StartupWorkTicket(journal:active)
+    replaced.cancel()
+    precondition((try? replaced.check())==nil)
+    try V15StartupWorkTicket(journal:active).check()
+    let retiring=V15StartupWorkTicket(journal:active)
+    _=active.beginRetirement()
+    precondition((try? retiring.check())==nil)
+    print("V15_STARTUP_WORK_TICKET PASS watchdog and retirement stop queued compiler work")
+}
 do{
     let owner=V8RuntimeJournal()
     var slot=V15StartupPublication<Int>()
@@ -1744,6 +1766,7 @@ do{
         precondition(j.completeLegacyScene(bad,massing:0,triangles:0,issue:nil,resourcesReady:false,now:t).accepted)
         if !reverse{precondition(!j.observeStartupPresentation(bad,time:t,now:t))}
         precondition(j.diagnosticSnapshot().startupPresentation==nil)
+        precondition(j.diagnosticSnapshot().startupGPUCompletion==nil)
         let diagnostic=j.beginGPUFrame(epoch:e,now:t+1)!
         precondition(j.registerStartupPresentation(diagnostic))
         if reverse{precondition(!j.observeStartupPresentation(diagnostic,time:t+1,now:t+1))}
@@ -1756,6 +1779,14 @@ do{
         precondition(j.completeLegacyScene(good,massing:500,triangles:500,issue:nil,resourcesReady:true,now:t+2).accepted)
         if !reverse{precondition(j.observeStartupPresentation(good,time:t+2,now:t+2))}
         precondition(j.diagnosticSnapshot().startupPresentation?.receipt==good.id)
+        let proof = j.diagnosticSnapshot()
+        precondition(proof.startupGPUCompletion?.receipt==good.id)
+        var projected = proof
+        projected.startupGPUCompletion=nil
+        projected.startupPresentation=nil
+        precondition(V15DiagnosticSegments.merge(projected,with:proof).startupGPUCompletion==proof.startupGPUCompletion)
+        let historical = try JSONDecoder().decode(V8RuntimeJournal.Diagnostics.self,from:JSONEncoder().encode(projected))
+        precondition(historical.startupGPUCompletion==nil && historical.startupPresentation==nil)
     }
     print("V15_LEGACY_STARTUP_PRESENTATION PASS no proof for unqualified or diagnostic terrain, exact paired urban receipt in both callback orders")
 }

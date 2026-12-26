@@ -241,7 +241,7 @@ final class V8RuntimeJournal {
         }
     }
     // Session milestone, not a frame cadence estimate or process launch time.
-    struct StartupPresentationRecord:Codable,Equatable {
+    struct StartupFrameRecord:Codable,Equatable {
         let epoch,receipt:UInt64
         let elapsedMS:Double
         let scene:String
@@ -262,7 +262,8 @@ final class V8RuntimeJournal {
         let lastSceneEvidence:SceneEvidence?
         let lastSceneReceipt:UInt64?
         var frameEvidence:FrameEvidenceRecord?=nil
-        var startupPresentation:StartupPresentationRecord?=nil
+        var startupPresentation:StartupFrameRecord?=nil
+        var startupGPUCompletion:StartupFrameRecord?=nil
         var presentationHealth:V15PresentationHealth.Snapshot?=nil
     }
     /// Encoded geometry from this command, never a CPU-only readiness claim.
@@ -374,7 +375,8 @@ final class V8RuntimeJournal {
         var scene:String?
         var presentedAt:Double?
     }
-    private var startupPresentation:StartupPresentationRecord?
+    private var startupPresentation:StartupFrameRecord?
+    private var startupGPUCompletion:StartupFrameRecord?
     private var startupPresentationPending=[UInt64:StartupPresentationPending]()
     private let startupPresentationCapacity=8
     // Register only actual device drawable callbacks, before commit.
@@ -398,7 +400,7 @@ final class V8RuntimeJournal {
         guard startupPresentation==nil,let pair=startupPresentationPending[receipt.id],
               pair.receipt==receipt,receipt.epoch==epoch,let scene=pair.scene,
               let time=pair.presentedAt else{return false}
-        let value=StartupPresentationRecord(epoch:epoch,receipt:receipt.id,
+        let value=StartupFrameRecord(epoch:epoch,receipt:receipt.id,
                                             elapsedMS:(time-start)*1000,scene:scene)
         startupPresentation=value;startupPresentationPending.removeAll()
         append("startupPresented","receipt=\(receipt.id) scene=\(scene) presentedMS=\(value.elapsedMS)")
@@ -721,7 +723,7 @@ final class V8RuntimeJournal {
     func diagnosticSnapshot()->Diagnostics {
         lock.lock();defer{lock.unlock()}
         return .init(schema:3,session:session,epoch:epoch,normal:normal,critical:critical,firstFault:firstFault,
-                     droppedNormal:droppedNormal,droppedCritical:droppedCritical,staleCallbacks:staleCallbacks,gpuOutstanding:outstanding.count,resources:resources.snapshot(),simulationHeartbeat:simulationHeartbeat,simulationFreezeEpoch:simulationFreezeEpoch,renderProofEpoch:renderProofEpoch,pendingFreezeEpoch:pendingFreezeEpoch,retirement:retirementStatusLocked(),lastSceneEvidence:lastSceneEvidence,lastSceneReceipt:lastSceneReceipt,startupPresentation:startupPresentation,presentationHealth:presentationHealth?.epoch==epoch ? presentationHealth?.snapshot:nil)
+                     droppedNormal:droppedNormal,droppedCritical:droppedCritical,staleCallbacks:staleCallbacks,gpuOutstanding:outstanding.count,resources:resources.snapshot(),simulationHeartbeat:simulationHeartbeat,simulationFreezeEpoch:simulationFreezeEpoch,renderProofEpoch:renderProofEpoch,pendingFreezeEpoch:pendingFreezeEpoch,retirement:retirementStatusLocked(),lastSceneEvidence:lastSceneEvidence,lastSceneReceipt:lastSceneReceipt,startupPresentation:startupPresentation,startupGPUCompletion:startupGPUCompletion,presentationHealth:presentationHealth?.epoch==epoch ? presentationHealth?.snapshot:nil)
     }
     func scope()->UInt64 {lock.lock();defer{lock.unlock()};return epoch}
     func accepts(_ value:UInt64)->Bool {
@@ -792,6 +794,7 @@ final class V8RuntimeJournal {
             }
             return (true,false,false,false)
         }
+        recordStartupGPUCompletionLocked(receipt,scene:scene)
         if var pair=startupPresentationPending[receipt.id],pair.receipt==receipt{
             pair.scene=scene;startupPresentationPending[receipt.id]=pair
             _=matchStartupPresentationLocked(receipt)
@@ -902,9 +905,12 @@ final class V8RuntimeJournal {
         guard issue==nil,qualifying else{
             startupPresentationPending.removeValue(forKey:receipt.id);return (true,false)
         }
-        if diagnosticTerrain==nil,var pair=startupPresentationPending[receipt.id],pair.receipt==receipt{
-            pair.scene="urban";startupPresentationPending[receipt.id]=pair
-            _=matchStartupPresentationLocked(receipt)
+        if diagnosticTerrain==nil {
+            recordStartupGPUCompletionLocked(receipt,scene:"urban")
+            if var pair=startupPresentationPending[receipt.id],pair.receipt==receipt{
+                pair.scene="urban";startupPresentationPending[receipt.id]=pair
+                _=matchStartupPresentationLocked(receipt)
+            }
         }else{startupPresentationPending.removeValue(forKey:receipt.id)}
         if renderProofEpoch != epoch{renderProofEpoch=epoch;append("scope","qualifying GPU frame epoch \(epoch)")}
         if firstFrameMS==nil{
@@ -914,6 +920,11 @@ final class V8RuntimeJournal {
         }
         if phase == .firstFrame{phase = .running;append("phase","running")}
         return (true,false)
+    }
+    private func recordStartupGPUCompletionLocked(_ receipt:GPUReceipt,scene:String) {
+        guard startupGPUCompletion==nil else{return}
+        startupGPUCompletion = .init(epoch:receipt.epoch,receipt:receipt.id,
+                                     elapsedMS:Double(elapsed()),scene:scene)
     }
     // Atomic with GPU completion; a deadline racing a valid first frame
     // cannot turn that successfully started session into a failure.
@@ -1054,6 +1065,22 @@ struct V15PresentationHealth {
 /// ticket still fences worker generations. Paused surfaces retain one
 /// result; terminal owners discard it and never publish a new delegate.
 enum V15StartupPublicationState{case publish,deferUntilActive,discard}
+/// Cancellation is checked between compiler operations. A terminal journal
+/// stops further work even when the main owner has not handled the failure.
+final class V15StartupWorkTicket {
+    private struct Cancelled:LocalizedError {
+        var errorDescription:String?{"Cancelled Metal startup"}
+    }
+    private let lock=NSLock()
+    private var cancelled=false
+    private let journal:V8RuntimeJournal
+    init(journal:V8RuntimeJournal){self.journal=journal}
+    func cancel(){lock.lock();cancelled=true;lock.unlock()}
+    func check()throws{
+        lock.lock();let invalid=cancelled;lock.unlock()
+        guard !invalid,journal.startupPublicationState() != .discard else{throw Cancelled()}
+    }
+}
 struct V15StartupPublication<Value>{
     private var pending:Value?
     var hasPending:Bool{pending != nil}
@@ -1205,6 +1232,7 @@ enum V15DiagnosticSegments {
         guard identity(next)==identity(old) else{return next}
         var selected=newer(next,than:old) ? next:old
         selected.startupPresentation=old.startupPresentation ?? next.startupPresentation
+        selected.startupGPUCompletion=old.startupGPUCompletion ?? next.startupGPUCompletion
         let prior=old.frameEvidence.flatMap{$0.epoch==old.epoch ? $0:nil}
         let incoming=next.frameEvidence.flatMap{$0.epoch==next.epoch ? $0:nil}
         if let incoming,prior.map({incoming.dominates($0)}) ?? true{
