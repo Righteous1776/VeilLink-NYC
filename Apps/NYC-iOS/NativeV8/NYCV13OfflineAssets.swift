@@ -27,11 +27,19 @@ enum V13OfflineAssets {
         return nil
     }
     static func issue(directory:URL)->String?{
-        issue{ name in
-            guard let values=try? directory.appendingPathComponent(name).resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey]),
-                  values.isRegularFile==true else{return nil}
-            return values.fileSize
-        }
+        guard usableRoot(directory) else{return "Offline asset root missing or invalid"}
+        return issue{ name in regularFileSize(directory.appendingPathComponent(name)) }
+    }
+    fileprivate static func usableRoot(_ url:URL)->Bool{
+        guard url.isFileURL,
+              let values=try? url.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+        else{return false}
+        return values.isDirectory==true && values.isSymbolicLink==false
+    }
+    fileprivate static func regularFileSize(_ url:URL)->Int?{
+        guard let values=try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
+              values.isRegularFile==true,values.isSymbolicLink==false else{return nil}
+        return values.fileSize
     }
 }
 
@@ -53,10 +61,9 @@ enum V15StartupOfflineGate {
         return nil
     }
     static func issue(directory:URL,surveyOnly:Bool)->String?{
-        issue(surveyOnly:surveyOnly){name in
-            guard let values=try? directory.appendingPathComponent(name).resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
-                  values.isRegularFile==true,values.isSymbolicLink != true else{return nil}
-            return values.fileSize
+        guard V13OfflineAssets.usableRoot(directory) else{return "Offline asset root missing or invalid"}
+        return issue(surveyOnly:surveyOnly){ name in
+            V13OfflineAssets.regularFileSize(directory.appendingPathComponent(name))
         }
     }
 }

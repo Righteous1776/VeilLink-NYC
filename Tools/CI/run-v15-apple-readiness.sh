@@ -139,6 +139,7 @@ python3 Tools/CI/test-v15-release-equivalent-regression.py 2>&1 | tee Build/Read
 world_inventory=()
 if [ -f Build/FullWorldEvidence/staged-world-members.json ]; then
   world_inventory+=(--world-staging Build/FullWorldEvidence/staged-world-members.json)
+  bash Tools/CI/check-v15-offline-world-bundle.sh "$APP" "$GITHUB_SHA" Build/FullWorldEvidence/offline-readback.json
 fi
 python3 Tools/CI/v15-package-input-inventory.py --repo . --app "$APP" \
   --app-evidence-dir Build/ActualAppEvidence --source-commit "$GITHUB_SHA" \

@@ -71,5 +71,13 @@ do{
     try FileManager.default.createSymbolicLink(at:absent,withDestinationURL:source)
     precondition(V15StartupOfflineGate.issue(directory:folder,surveyOnly:false)?.hasSuffix(required[0])==true)
     precondition(V15StartupOfflineGate.issue(directory:folder,surveyOnly:true)==nil)
+    let alias=folder.appendingPathComponent("world-alias")
+    try FileManager.default.createSymbolicLink(at:alias,withDestinationURL:folder)
+    precondition(V15StartupOfflineGate.issue(directory:alias,surveyOnly:true)=="Offline asset root missing or invalid")
+    precondition(V13OfflineAssets.issue(directory:alias)=="Offline asset root missing or invalid")
+    let relocated=folder.appendingPathComponent("steam-original.rgba")
+    try FileManager.default.moveItem(at:source,to:relocated)
+    try FileManager.default.createSymbolicLink(at:source,withDestinationURL:relocated)
+    precondition(V13OfflineAssets.issue(directory:folder)?.hasSuffix("steam.rgba")==true)
 }
 print("V15 startup offline preflight: 37 world files, 74 missing/empty cases, survey isolation and filesystem identity PASS")

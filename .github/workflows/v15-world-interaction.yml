@@ -19,6 +19,8 @@ on:
       - 'Tools/CI/stage-v15-scene-artifact.py'
       - 'Tools/CI/stage-v15-retained-world.py'
       - 'Tools/CI/stage-v15-full-world.sh'
+      - 'Tools/CI/check-v15-offline-world-bundle.sh'
+      - 'Tests/Native/OfflineWorldBundleHarness/**'
       - 'Tools/CI/stage-v14-street-audio.py'
       - 'Tools/CI/v14-street-audio-lock.json'
       - 'Tools/CI/test-v15-scene-artifact.py'
@@ -85,6 +87,7 @@ jobs:
           set -euo pipefail
           APP="Build/WorldInteractionDerived/Build/Products/NativeRC-iphonesimulator/VeilLinkNYC.app"
           test -d "$APP"
+          bash Tools/CI/check-v15-offline-world-bundle.sh "$APP" "$GITHUB_SHA" Build/WorldInteractionEvidence/offline-readback.json
           python3 Tools/CI/test-v15-resource-closure-model.py
           args=()
           if [ -d "$APP.dSYM" ]; then args+=(--dsym "$APP.dSYM"); fi
