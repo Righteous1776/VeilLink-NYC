@@ -44,6 +44,31 @@ private func run() throws {
 
     let progressed = checkpoint(secondProgress: 25)
     check(pedestrians.restore(progressed), "restore a traversed prefix")
+    let blockedSuffix = [
+        cars[0],
+        NYCTrafficCheckpointCar(slot: 1, id: 2, lane: 1, terminalTicks: 0, link: -1, s: 135, speed: 0, progress: 0),
+    ]
+    check(blockedSuffix.withUnsafeBufferPointer {
+        nyc_traffic_restore(traffic, &meta, $0.baseAddress, UInt32($0.count)) != 0
+    }, "restore second car inside the remaining corridor")
+    for _ in 0..<8 {
+        let held = V15ActorCrossings.renew(traffic: traffic, pedestrians: pedestrians)
+        check(!held.accepted && held.corrected == 0 && !held.shortened,
+              "a blocked suffix cannot commit even a valid correction for another actor")
+        check(pedestrians.capture() == progressed && pedestrians.crossingCount == 2,
+              "repeated rejection leaves both actors at their exact crossing progress")
+        check(nyc_traffic_stats(traffic).tick == meta.tick &&
+              nyc_traffic_crossing_count(traffic) == 1 &&
+              nyc_traffic_try_crossing(traffic, 70, 10, 70, 18) != 0 &&
+              nyc_traffic_crossing_count(traffic) == 1,
+              "repeated rejection holds the native tick and exact previously leased corridor")
+    }
+    // Supply an authoritative traffic state with the same car outside the
+    // remaining corridor. No actor or traffic tick ran during the conflict.
+    check(cars.withUnsafeBufferPointer {
+        nyc_traffic_restore(traffic, &meta, $0.baseAddress, UInt32($0.count)) != 0
+    }, "restore the same car behind the traversed prefix")
+
     var occupied = NYCDynamicCircle(x: 0, z: 10, radius: 2)
     check(nyc_traffic_set_obstacles(traffic, &occupied, 1) != 0, "parked circle at exit")
     let parked = V15ActorCrossings.renew(traffic: traffic, pedestrians: pedestrians)
@@ -91,7 +116,7 @@ private func run() throws {
         }
     }
     check(observedYield && resumed, "traffic yields and then both streams resume")
-    print("V15_NATIVE_MIXED_CROSSING PASS rejectedAtomic=true occupiedCurb=true sameIdentity=true fullEntryProtected=true vehicleYieldAndResume=true")
+    print("V15_NATIVE_MIXED_CROSSING PASS rejectedAtomic=true blockedSuffixHeld=true occupiedCurb=true sameIdentity=true fullEntryProtected=true vehicleYieldAndResume=true")
 }
 
 try run()

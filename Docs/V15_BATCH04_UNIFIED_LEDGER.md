@@ -773,3 +773,9 @@ Owner explicitly requires retaining prior validated optimization and avoiding re
 - Intake exact `2d19e8b891cc142d04ff0bad2a1b5f1f8f0d0ac8`. R116 full-world interaction 51965161030 was in progress at inspection.
 - The opt-in lifecycle probe exposes separate startup GPU-completed and drawable-presented frame, epoch and elapsed fields. Presentation remains unavailable on the simulator. The existing candidate lifecycle regression now runs beside pavilion and settings against the full-world simulator app. It independently retains the fresh-process GPU/readback, map return, same-process foreground return and new-owner restore witnesses. It requires a current-epoch checkpoint at each stage.
 - Local Swift 6.2.4 Preview and UI test syntax, workflow YAML/target selection and diff checks passed. Simulator execution and physical first paint remain open. Strict 8/20. No dedicated CI wait.
+
+### R118 — A3 verify atomic hold when a car occupies the remaining crossing (2026-12-26)
+
+- Intake exact `5026339c7e1367f385510fa9a860cc5afd89b417`. R117 Native 51965313163 C++ and evidence passed, Swift running at inspection.
+- The linked Swift/C++ regression restores a second car inside the remaining pedestrian corridor. Eight renewal attempts must reject atomically, preserving both pedestrian checkpoints, the traffic tick, and the exact previous native lease even when the other actor has a valid endpoint correction. A controlled authoritative snapshot then places the same car behind the already traversed prefix. The existing parked-curb hold, mixed suffix/endpoint recovery, and traffic yield/resume sequence then runs against the same identities.
+- Optimized production-adapter harness passed locally with Swift 6.2.4 and Clang C++20 strict warnings. The test supplies the clear native state explicitly. It establishes no spontaneous recovery from a permanently obstructed corridor or default-world field traversal. Strict 8/20. No dedicated CI wait.
