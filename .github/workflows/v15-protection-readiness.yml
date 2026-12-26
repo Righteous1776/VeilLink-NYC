@@ -25,6 +25,11 @@ on:
       - '.github/workflows/v15-road-asset-binding.yml'
       - '.github/workflows/v15-pickup-*.yml'
   workflow_dispatch:
+    inputs:
+      full-world:
+        description: Include retained offline city and exact-source venues in the same app census
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -32,14 +37,25 @@ concurrency:
   group: v15-protection-readiness-${{ github.ref }}-remediation
   cancel-in-progress: false
 jobs:
+  scene-producer:
+    if: inputs.full-world == true
+    uses: ./.github/workflows/v15-scene-assets.yml
   road-producer:
     uses: ./.github/workflows/v15-road-asset-binding.yml
   readiness:
-    needs: road-producer
+    needs: [road-producer, scene-producer]
+    if: ${{ !cancelled() && needs.road-producer.result == 'success' && (needs.scene-producer.result == 'success' || (needs.scene-producer.result == 'skipped' && !inputs.full-world)) }}
     runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Stage the original city and same-source venues
+        if: inputs.full-world == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCENE_ARTIFACT_ID: ${{ needs.scene-producer.outputs.artifact-id }}
+          SCENE_ARTIFACT_DIGEST: ${{ needs.scene-producer.outputs.artifact-digest }}
+        run: bash Tools/CI/stage-v15-full-world.sh Build/FullWorldEvidence
       - name: Run V15 preservation regression and readiness evidence
         env:
           GH_TOKEN: ${{ github.token }}
@@ -66,6 +82,7 @@ jobs:
             Build/RailRuntimeStaging.json
             Build/ReadinessLogs
             Build/ActualAppEvidence
+            Build/FullWorldEvidence
             Build/StaticResourceEvidence.json
           if-no-files-found: warn
           retention-days: 30

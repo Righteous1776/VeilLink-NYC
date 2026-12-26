@@ -17,6 +17,8 @@ on:
       - 'Tools/CI/v15-scenes-lock.json'
       - 'Tests/Native/TransportAssetHarness/**'
       - 'Tools/CI/stage-v15-scene-artifact.py'
+      - 'Tools/CI/stage-v15-retained-world.py'
+      - 'Tools/CI/stage-v15-full-world.sh'
       - 'Tools/CI/test-v15-scene-artifact.py'
       - 'Tools/CI/stage-v15-retail-props.py'
       - 'Tools/CI/analyze-v15-care-navigation.py'
@@ -41,85 +43,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Verify previously accepted resource artifact provenance
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          mkdir -p Build/WorldInteractionEvidence
-          gh api repos/"$GITHUB_REPOSITORY"/actions/artifacts/16067270694 > Build/WorldInteractionEvidence/source-artifact.json
-          python3 -c 'import json; a=json.load(open("Build/WorldInteractionEvidence/source-artifact.json")); assert a["id"]==16067270694 and a["name"]=="NYC-V14-Simulator-App" and not a["expired"] and a["workflow_run"]["id"]==47828924921 and a["workflow_run"]["head_sha"]=="f7fb5984248eb0ace1e04d99e412520984a21861" and a["digest"]=="sha256:9f0ccc20d8220c84478f30ed71fb04fb4e5ddae66d6420d3f42be650055727c9"'
-          gh api repos/"$GITHUB_REPOSITORY"/actions/runs/47828924921 --jq .conclusion | grep -x success
-      - uses: actions/download-artifact@v4
-        with:
-          artifact-ids: 16067270694
-          run-id: 47828924921
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          merge-multiple: true
-          path: Build/RetainedWorldResources
-      - name: Stage only the original offline city resources, never prior executable
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import hashlib, json, pathlib, shutil, tarfile
-          root=pathlib.Path("Build/RetainedWorldResources")
-          archive=root/"V8SimulatorApp.tar.gz"
-          assert archive.is_file() and not archive.is_symlink()
-          target=pathlib.Path("Build/NativeWorld")
-          assert not target.exists()
-          prefix=("VeilLinkNYC.app","NativeWorld")
-          inventory={}
-          total=0
-          with tarfile.open(archive,"r:gz") as tar:
-              for member in tar:
-                  path=pathlib.PurePosixPath(member.name)
-                  parts=path.parts
-                  assert not path.is_absolute() and ".." not in parts
-                  if parts[:2]!=prefix or len(parts)<3:
-                      continue
-                  assert member.isdir() or member.isfile(), member.name
-                  relative=pathlib.Path(*parts[2:])
-                  dest=target/relative
-                  if member.isdir():
-                      dest.mkdir(parents=True,exist_ok=True)
-                      continue
-                  assert relative.as_posix() not in inventory, member.name
-                  assert 0<=member.size<=512*1024*1024, member.name
-                  total+=member.size
-                  assert total<=2*1024*1024*1024
-                  dest.parent.mkdir(parents=True,exist_ok=True)
-                  with tar.extractfile(member) as source,dest.open("xb") as sink:
-                      shutil.copyfileobj(source,sink,length=1024*1024)
-                  assert dest.stat().st_size==member.size
-                  with dest.open("rb") as stream:
-                      inventory[relative.as_posix()]={"bytes":member.size,"sha256":hashlib.file_digest(stream,"sha256").hexdigest()}
-          assert len(inventory)>10 and "V14Environment/CATALOG.json" in inventory
-          pathlib.Path("Build/WorldInteractionEvidence/resource-inventory.json").write_text(
-              json.dumps({"files":inventory,"bytes":total},sort_keys=True,indent=2)+"\n")
-          shutil.rmtree(root)
-          PY
-      - name: Verify and stage exact same-run original scene conversion
+      - name: Stage original offline city and exact same-run venue assets
         env:
           GH_TOKEN: ${{ github.token }}
           SCENE_ARTIFACT_ID: ${{ needs.scene-producer.outputs.artifact-id }}
           SCENE_ARTIFACT_DIGEST: ${{ needs.scene-producer.outputs.artifact-digest }}
-        run: |
-          set -euo pipefail
-          python3 Tools/CI/test-v15-scene-artifact.py
-          python3 Tools/CI/stage-v15-scene-artifact.py --artifact-id "$SCENE_ARTIFACT_ID" --digest "$SCENE_ARTIFACT_DIGEST" --run-id "$GITHUB_RUN_ID" --commit "$GITHUB_SHA" --destination Build/V15SceneConverted --receipt Build/WorldInteractionEvidence/scene-artifact.json
-      - name: Stage pinned original V15 venue assets
-        run: |
-          set -euo pipefail
-          for folder in V15RetailProps V15AidProps V15CareProps V15CivicProps; do
-            rm -rf "Build/NativeWorld/$folder"
-          done
-          python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/NativeWorld/V15RetailProps
-          python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/NativeWorld/V15AidProps aid
-          python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/NativeWorld/V15CareProps care
-          python3 Tools/CI/analyze-v15-care-navigation.py Build/NativeWorld/V15CareProps
-          python3 Tools/CI/stage-v15-retail-props.py Build/V15SceneConverted/V15Scenes Build/NativeWorld/V15CivicProps civic
-          python3 Tools/CI/analyze-v15-civic.py Build/NativeWorld/V15CivicProps
-          rm -rf Build/V15SceneConverted
+        run: bash Tools/CI/stage-v15-full-world.sh Build/WorldInteractionEvidence
       - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
       - run: python3 Tools/WorldCompiler/prepare-app-icon.py
       - run: xcodegen generate --spec project.yml

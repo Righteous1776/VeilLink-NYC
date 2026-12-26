@@ -84,6 +84,12 @@ class ClosureTests(unittest.TestCase):
             self.assertEqual(source["archiveSHA256"],sha)
             self.assertFalse(m.coverage({x["path"]:x for x in rows["files"]})
                              ["primary-geography"]["present"])
+            staged = pathlib.Path(root) / "NativeWorld"
+            staged.mkdir()
+            staged_rows, _ = m.retained_archive(path, sha, "a"*40, staged)
+            self.assertEqual(staged_rows, rows)
+            self.assertEqual(list(staged.iterdir()), [staged / "world-lines.bin"])
+            self.assertEqual((staged / "world-lines.bin").read_bytes(), b"world")
             with self.assertRaises(ValueError):
                 m.retained_archive(path,"0"*64,"a"*40)
 

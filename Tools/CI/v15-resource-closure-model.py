@@ -88,7 +88,7 @@ def load_app(directory, source, census_pin, provenance_pin):
                     "censusSHA256":census_pin, "provenanceSHA256":provenance_pin,
                     "zlibVersion":census["zlibVersion"]}
 
-def measure(stream, size, relative):
+def measure(stream, size, relative, sink=None):
     require(0 <= size <= MEMBER_LIMIT, "member extent")
     digest = hashlib.sha256()
     encoder = zlib.compressobj(6, zlib.DEFLATED, -15)
@@ -97,6 +97,8 @@ def measure(stream, size, relative):
         actual += len(data)
         require(actual <= size, "expanded beyond declared extent")
         digest.update(data)
+        if sink is not None:
+            sink.write(data)
         payload += len(encoder.compress(data))
     payload += len(encoder.flush())
     require(actual == size, "truncated retained member")
@@ -105,7 +107,7 @@ def measure(stream, size, relative):
                 modeledMethod="deflate" if payload < actual else "store",
                 category=c.classify(relative), reviewFlags=c.review_flags(relative))
 
-def retained_archive(path, archive_sha, source):
+def retained_archive(path, archive_sha, source, destination=None):
     require(p.digest(archive_sha) and p.digest(source,40), "retained source pins")
     require(file_hash(path)==archive_sha, "retained ZIP digest")
     rows, names, total, archive_total = [], set(), 0, 0
@@ -135,7 +137,13 @@ def retained_archive(path, archive_sha, source):
                 require(total <= LIMIT, "expanded retained resource bound")
                 relative = name.removeprefix("VeilLinkNYC.app/")
                 with tar.extractfile(entry) as member:
-                    rows.append(measure(member,entry.size,relative))
+                    if destination is None:
+                        rows.append(measure(member, entry.size, relative))
+                    else:
+                        output = destination / relative.removeprefix(NATIVE)
+                        output.parent.mkdir(parents=True, exist_ok=True)
+                        with output.open("xb") as sink:
+                            rows.append(measure(member, entry.size, relative, sink))
     require(rows, "no retained world resources")
     return {"files":rows,"compressionLevel":6,"prefix":PREFIX,
             "zlibVersion":zlib.ZLIB_RUNTIME_VERSION}, {

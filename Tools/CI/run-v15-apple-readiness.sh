@@ -15,7 +15,10 @@ mkdir -p Build/ReadinessLogs Build/NativeWorld
 fetch_artifact_id() {
   local artifact_id="$1"
   local dest="$2"
-  rm -rf "$dest"
+  test ! -e "$dest" && test ! -L "$dest" || {
+    echo "artifact destination already exists: $dest" >&2
+    return 1
+  }
   mkdir -p "$dest"
   curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
     "${API}/actions/artifacts/${artifact_id}/zip" -o "/tmp/nyc-artifact-${artifact_id}.zip"
@@ -133,12 +136,18 @@ python3 Tools/CI/test-v15-rail-runtime-staging.py 2>&1 | tee Build/ReadinessLogs
 python3 Tools/CI/test-v15-road-runtime-staging.py 2>&1 | tee Build/ReadinessLogs/road-staging-selftest.log
 python3 Tools/CI/test-v15-road-rebuild.py 2>&1 | tee Build/ReadinessLogs/road-rebuild-selftest.log
 python3 Tools/CI/test-v15-release-equivalent-regression.py 2>&1 | tee Build/ReadinessLogs/regression-tool-selftest.log
+world_inventory=()
+if [ -f Build/FullWorldEvidence/staged-world-members.json ]; then
+  world_inventory+=(--world-staging Build/FullWorldEvidence/staged-world-members.json)
+fi
 python3 Tools/CI/v15-package-input-inventory.py --repo . --app "$APP" \
   --app-evidence-dir Build/ActualAppEvidence --source-commit "$GITHUB_SHA" \
-  --rail-staging "$RAIL_RECEIPT" --output Build/PackageInputInventory.json | tee Build/ReadinessLogs/package-input-inventory.log
+  --rail-staging "$RAIL_RECEIPT" "${world_inventory[@]}" \
+  --output Build/PackageInputInventory.json | tee Build/ReadinessLogs/package-input-inventory.log
+prepack_status=0
 python3 Tools/CI/v15-prepack-estimate.py --app-evidence-dir Build/ActualAppEvidence \
   --source-commit "$GITHUB_SHA" --output Build/PrepackEstimate.json \
-  | tee Build/ReadinessLogs/prepack-estimate.log
+  | tee Build/ReadinessLogs/prepack-estimate.log || prepack_status=$?
 
 python3 Tools/CI/test-v15-preservation-audit.py | tee Build/ReadinessLogs/preservation-selftest.log
 python3 Tools/CI/test-v15-protection-readiness.py | tee Build/ReadinessLogs/readiness-selftest.log
@@ -163,3 +172,4 @@ python3 Tools/CI/v15-protection-readiness.py --repo . --app "$APP" \
   --regression Build/ReleaseEquivalentRegression.json \
   --road-staging Build/RoadRuntimeStaging.json \
   --output Build/ProtectionReadiness.json | tee Build/ReadinessLogs/protection-readiness.log
+exit "$prepack_status"

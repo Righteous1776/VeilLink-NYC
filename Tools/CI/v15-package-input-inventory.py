@@ -306,10 +306,10 @@ def verify_legacy_references(repo):
                 preserveLegacyParityPath=True)
 
 
-def inspect_native_roots(census, embedded, repo):
+def inspect_native_roots(census, embedded, repo, supplemental=()):
     by_root = defaultdict(list)
     for row in census["files"]:
-        if row["path"].startswith("NativeWorld/"):
+        if row["path"].startswith("NativeWorld/") and row["path"] not in supplemental:
             pieces = row["path"].split("/")
             by_root[pieces[1]].append(row)
     require({name for name, cfg in NATIVE_ROOTS.items() if cfg["required"]}
@@ -382,7 +382,7 @@ def inspect_native_roots(census, embedded, repo):
                        licenseReviewComplete=False)
 
 
-def inspect(repo, app, evidence_dir, source_commit):
+def inspect(repo, app, evidence_dir, source_commit, world_staging=None):
     require(re.fullmatch(r"[0-9a-f]{40}", source_commit) is not None,
             "exact source commit required")
     repo = Path(repo).resolve()
@@ -393,6 +393,7 @@ def inspect(repo, app, evidence_dir, source_commit):
     joined = read_json(evidence / "base-joined.json")
     embedded = read_json(evidence / "embedded-regional-membership.json")
     checks = {}
+    supplemental = set()
 
     def check(name, condition, detail):
         checks[name] = dict(pass_=bool(condition), detail=detail)
@@ -509,6 +510,28 @@ def inspect(repo, app, evidence_dir, source_commit):
         "buildSupportFiles": build_support,
     })
 
+    if world_staging is not None:
+        receipt = read_json(world_staging)
+        require(receipt["sourceCommit"] == source_commit, "world staging source mismatch")
+        expected = {}
+        for member in receipt["members"]:
+            path = member["path"]
+            require(path.startswith("NativeWorld/") and path not in expected,
+                    "invalid or duplicate supplemental member")
+            expected[path] = (member["bytes"], member["sha256"])
+        actual = {path: (row["logicalBytes"], row["sha256"])
+                  for path, row in census_rows.items()
+                  if path.startswith("NativeWorld/") and path.split("/")[1] not in NATIVE_ROOTS}
+        require(expected and expected == actual, "supplemental world membership mismatch")
+        coverage = load_module("v15-resource-closure-model").coverage(census_rows)
+        require(all(group["present"] for group in coverage.values()),
+                "tracked world and venue lookup families must be present")
+        supplemental = set(expected)
+        check("sameSourceSupplementalWorldMembership", True, {
+            "memberCount": len(expected), "receiptSHA256": pin(receipt),
+            "coverage": coverage, "dependencyClosureAccepted": False,
+        })
+
     # 5. Every app member classified; separate debug/fixture exclusion.
     roles = defaultdict(lambda: dict(files=0, logicalBytes=0, modeledMemberBytes=0))
     unclassified = []
@@ -519,7 +542,8 @@ def inspect(repo, app, evidence_dir, source_commit):
                              "__pycache__"))
     for row in census["files"]:
         path = row["path"]
-        role = classify_member(path)
+        role = ("retained-native-city-and-venue-runtime" if path in supplemental
+                else classify_member(path))
         if role == "unclassified":
             unclassified.append(path)
         bucket = roles[role]
@@ -545,7 +569,7 @@ def inspect(repo, app, evidence_dir, source_commit):
     })
 
     # 6. Native world roots and exact receipt/lock bindings.
-    native_roots, scene_summary = inspect_native_roots(census, embedded, repo)
+    native_roots, scene_summary = inspect_native_roots(census, embedded, repo, supplemental)
     check("stagedNativeRootBindings", bool(native_roots), {
         "roots": native_roots, "sceneLock": scene_summary,
     })
@@ -711,9 +735,11 @@ def main():
     parser.add_argument("--app-evidence-dir", type=Path, required=True)
     parser.add_argument("--source-commit", required=True)
     parser.add_argument("--rail-staging", type=Path)
+    parser.add_argument("--world-staging", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    result = inspect(args.repo, args.app, args.app_evidence_dir, args.source_commit)
+    result = inspect(args.repo, args.app, args.app_evidence_dir, args.source_commit,
+                     args.world_staging)
     # The optional runtime root is permitted in legacy fixtures, but a real
     # inventory containing it must independently bind its finalized receipt.
     if "V15TransportRuntime" in result["stagedNativeRoots"]:

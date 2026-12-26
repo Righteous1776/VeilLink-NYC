@@ -233,6 +233,35 @@ class PackageInputInventoryTests(unittest.TestCase):
         self.assertEqual(len(group["paths"]), 2)
         self.assertEqual(result["stagedNativeRoots"]["V15RegionalCandidate"]["memberCount"], 3)
 
+    def test_full_world_requires_exact_supplemental_members(self):
+        model = inv.load_module("v15-resource-closure-model")
+        members = []
+        for group in model.LOOKUPS.values():
+            for selector in group:
+                if selector.split("/")[0] in inv.NATIVE_ROOTS:
+                    continue
+                path = "NativeWorld/" + (selector + "catalog.json" if selector.endswith("/") else selector)
+                data = path.encode()
+                write(self.fx.app / path, data)
+                members.append(dict(path=path, bytes=len(data), sha256=sha(data)))
+        for name, filename in (("V15RoadRuntime", "ROAD_RUNTIME.json"),
+                               ("V15TransportRuntime", "RAIL_MODELS.json")):
+            write(self.fx.app / "NativeWorld" / name / filename, "{}")
+            verifier = inv.NATIVE_ROOTS[name]["verifier"]
+            write(self.fx.repo / verifier, "# fixture verifier")
+        self.fx.write_evidence()
+        receipt = self.fx.root / "world.json"
+        write(receipt, json.dumps(dict(sourceCommit=SOURCE, members=members)))
+        result = inv.inspect(self.fx.repo, self.fx.app, self.fx.evidence, SOURCE, receipt)
+        self.assertTrue(result["passed"])
+        self.assertFalse(result["policy"]["dependencyClosureAccepted"])
+        self.assertEqual(result["roles"]["retained-native-city-and-venue-runtime"]["files"],
+                         len(members))
+        members[0]["sha256"] = "0" * 64
+        write(receipt, json.dumps(dict(sourceCommit=SOURCE, members=members)))
+        with self.assertRaisesRegex(ValueError, "supplemental world membership mismatch"):
+            inv.inspect(self.fx.repo, self.fx.app, self.fx.evidence, SOURCE, receipt)
+
     def test_rejects_missing_and_extra_app_members(self):
         target = self.fx.app / "NativeWorld/V15Walker/RIG.json"
         saved = target.read_bytes()
