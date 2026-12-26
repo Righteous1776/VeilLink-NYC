@@ -13,8 +13,14 @@ enum V15PublicationGate{
     static func matching<K:Hashable>(expected:[K:V15CellRevision],installed:[K:V15CellRevision])->Set<K>{
         Set(expected.compactMap{(k,v) in installed[k]==v ? k:nil})
     }
-    static func hasStale<K:Hashable>(expected:[K:V15CellRevision],installed:[K:V15CellRevision])->Bool{
-        expected.contains{(k,v) in installed[k].map{$0 != v} == true}
+    /// Compare each actually submitted visual layer independently. A cell
+    /// can have one visual layer ready before its new complete contact pair.
+    /// Missing layers do not themselves authorize contact or imply a mismatch.
+    static func hasStale<K:Hashable>(massing:[K:String],ground:[K:String],installed:[K:V15CellRevision])->Bool{
+        installed.contains { id, contact in
+            massing[id].map{$0 != contact.massing} == true ||
+            ground[id].map{$0 != contact.ground} == true
+        }
     }
 }
 

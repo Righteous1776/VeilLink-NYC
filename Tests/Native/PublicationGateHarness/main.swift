@@ -3,12 +3,24 @@ let p=V15PublicationGate.pairs(massing:[1:"m1",2:"m2",3:"m3"],ground:[1:"g1",2:"
 precondition(Set(p.keys)==Set([1,2]))
 let old=[1:V15CellRevision(massing:"m1",ground:"g0"),2:V15CellRevision(massing:"m2",ground:"g2"),4:V15CellRevision(massing:"m4",ground:"g4")]
 precondition(V15PublicationGate.matching(expected:p,installed:old)==Set([2]))
-precondition(V15PublicationGate.hasStale(expected:p,installed:old))
-precondition(!V15PublicationGate.hasStale(expected:p,installed:[2:p[2]!]))
+precondition(V15PublicationGate.hasStale(massing:[1:"m1",2:"m2"],ground:[1:"g1",2:"g2"],installed:old))
+precondition(!V15PublicationGate.hasStale(massing:[1:"m1",2:"m2"],ground:[1:"g1",2:"g2"],installed:[2:p[2]!]))
 precondition(V15PublicationGate.matching(expected:p,installed:[:]).isEmpty)
 precondition(V15PublicationGate.matching(expected:p,installed:p)==Set([1,2]))
-precondition(!V15PublicationGate.hasStale(expected:p,installed:p))
+precondition(!V15PublicationGate.hasStale(massing:[1:"m1",2:"m2"],ground:[1:"g1",2:"g2"],installed:p))
 print("V15 render/physics version gate, missing and stale receipt isolation PASS")
+
+// Failure reproduced with a streamed single layer: no complete expected
+// pair exists, yet the old contact cell still owns the previous version.
+let priorContact=[4:V15CellRevision(massing:"m4",ground:"g4")]
+precondition(V15PublicationGate.pairs(massing:[:],ground:[4:"new-ground"]).isEmpty)
+precondition(V15PublicationGate.hasStale(massing:[:],ground:[4:"new-ground"],installed:priorContact))
+precondition(V15PublicationGate.hasStale(massing:[4:"new-massing"],ground:[:],installed:priorContact))
+precondition(!V15PublicationGate.hasStale(massing:[4:"m4"],ground:[:],installed:priorContact))
+precondition(!V15PublicationGate.hasStale(massing:[:],ground:[4:"g4"],installed:priorContact))
+precondition(!V15PublicationGate.hasStale(massing:[:],ground:[4:"new-ground"],installed:[:]))
+precondition(!V15PublicationGate.hasStale(massing:[9:"m9"],ground:[9:"g9"],installed:priorContact))
+print("V15_PARTIAL_LAYER_CONTACT_FENCE PASS old contact, both half-revisions, matching partial and unloaded cells")
 
 
 // A finite hold cannot be extended by changing the wanted optional set,

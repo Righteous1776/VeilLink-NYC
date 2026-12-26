@@ -4917,10 +4917,13 @@ private final class NYCV8Renderer: NSObject, MTKViewDelegate {
                 physicsError=simulation.offer(demand) ? frame.physicsError:"Candidate physics demand rejected"
             }
             readyActorCells=V15PublicationGate.matching(expected:pairs,installed:frame.physicsVersions).intersection(installed)
-            // Do not publish a changed visual cell against a previous native
-            // revision. Newly streaming cells retain the existing partial policy.
-            if V15PublicationGate.hasStale(expected:pairs,installed:frame.physicsVersions){
-                deferResourceFrame(now:now,urgent:false);return
+            // A recently installed contact cell may outlive the current
+            // physical demand. Check the submitted layers independently,
+            // even when only one layer has decoded or been retained.
+            if V15PublicationGate.hasStale(massing:massRevisions,ground:staticRevisions,
+                                           installed:frame.physicsVersions){
+                startupBlocked("waiting for matching visual and contact revisions")
+                model.frameGovernor.skipRetryTick();return
             }
         }else{readyActorCells=Set(pairs.keys).intersection(installed)}
         let aspect = Float(max(1,view.drawableSize.width)/max(1,view.drawableSize.height))
